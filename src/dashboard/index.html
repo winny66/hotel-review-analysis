@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review Analytics – Dashboard</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">RA</span><div><h1>Review Analytics</h1><small id="subtitle">Ritz-Carlton · dashboard direzionale</small></div></div>
+  <div class="controls">
+    <label>Run <select id="runSel"></select></label>
+    <label>Lingua <select id="fLang"><option value="">Tutte</option></select></label>
+    <label>Soggiorno da <select id="fFrom"></select></label>
+    <label>a <select id="fTo"></select></label>
+  </div>
+</header>
+<div id="banner"></div>
+<nav class="tabs" id="tabs"></nav>
+<main id="view"></main>
+<div id="dropzone" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

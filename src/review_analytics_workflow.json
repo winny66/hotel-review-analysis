@@ -1,0 +1,854 @@
+{
+  "name": "Review Analytics - Hotel (principale)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "d5e372e3-ab0a-5ff1-bba7-ac4c69027197",
+      "name": "Avvio manuale",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "094d0729-2fde-59db-96bd-47362e3c2349",
+              "name": "csvPath",
+              "value": "/files/input/ritz_carlton_reviews.csv",
+              "type": "string"
+            },
+            {
+              "id": "41ba0dca-eb8b-5ada-b95c-920d6557f468",
+              "name": "outputDir",
+              "value": "/files/output",
+              "type": "string"
+            },
+            {
+              "id": "9bbd3e5c-a605-5193-9fa0-e79ee2352322",
+              "name": "maxRecords",
+              "value": 120,
+              "type": "number"
+            },
+            {
+              "id": "37eb9a50-b254-5559-a03d-4d400b97cb81",
+              "name": "seed",
+              "value": "review-analytics-v1",
+              "type": "string"
+            },
+            {
+              "id": "e2067c8b-9d6d-5a5c-b693-c2a7dfb89b95",
+              "name": "discoverySampleSize",
+              "value": 150,
+              "type": "number"
+            },
+            {
+              "id": "56414087-3d37-5529-ab96-4cfb69ccc0ad",
+              "name": "validationSampleSize",
+              "value": 100,
+              "type": "number"
+            },
+            {
+              "id": "1c3da347-60e6-5576-b9e1-4ff412eba17f",
+              "name": "discoveryBatchSize",
+              "value": 25,
+              "type": "number"
+            },
+            {
+              "id": "ced65018-585d-5756-a073-eb667c9727f2",
+              "name": "textMaxChars",
+              "value": 4000,
+              "type": "number"
+            },
+            {
+              "id": "51fe4d00-61c0-5bf5-a083-6e509f56ff02",
+              "name": "model",
+              "value": "gpt-4.1-mini",
+              "type": "string"
+            },
+            {
+              "id": "975bd757-49de-567c-853d-deb7e1d15d6c",
+              "name": "modelStrong",
+              "value": "gpt-4.1",
+              "type": "string"
+            },
+            {
+              "id": "82dc7719-e2bf-53c6-a1a5-5b90b1653863",
+              "name": "temperature",
+              "value": 0,
+              "type": "number"
+            },
+            {
+              "id": "a10f728f-44e6-5cc3-98ac-fdcd9453de10",
+              "name": "openaiSeed",
+              "value": 42,
+              "type": "number"
+            },
+            {
+              "id": "ad073fb3-2bb9-5830-937a-409803e9b470",
+              "name": "minReviewsPerPeriod",
+              "value": 35,
+              "type": "number"
+            },
+            {
+              "id": "9f3d9be7-e442-5fba-9766-6fe73d6930b7",
+              "name": "minMentionsForRanking",
+              "value": 20,
+              "type": "number"
+            },
+            {
+              "id": "f3b6e5d0-c21d-5aac-b12c-fa31028de9e4",
+              "name": "minMentionsPerPeriod",
+              "value": 10,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "267ed0fa-573b-5938-a83f-7fc425be868b",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "fileSelector": "={{ $json.csvPath }}",
+        "options": {
+          "dataPropertyName": "data"
+        }
+      },
+      "id": "938f69b0-6910-5ad8-a96c-0e42eb30229c",
+      "name": "Read CSV",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// STAGE 1 - Parsing del CSV, controlli di qualità, limitatore e campioni (discovery / validazione)\nconst cfg = $('Config').first().json;\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'data');\nlet raw = buf.toString('utf8');\nif (raw.charCodeAt(0) === 0xFEFF) raw = raw.slice(1);\n\n// ---------- utilità ----------\nfunction detectDelimiter(text) {\n  const head = text.slice(0, 5000).split(/\\r?\\n/)[0] || '';\n  const c = { ',': 0, ';': 0, '\\t': 0 };\n  let q = false;\n  for (const ch of head) { if (ch === '\"') q = !q; else if (!q && c[ch] !== undefined) c[ch]++; }\n  return Object.entries(c).sort((a, b) => b[1] - a[1])[0][0];\n}\nfunction parseCSV(text, d) {\n  const rows = []; let row = [], f = '', q = false;\n  for (let i = 0; i < text.length; i++) {\n    const ch = text[i];\n    if (q) {\n      if (ch === '\"') { if (text[i + 1] === '\"') { f += '\"'; i++; } else q = false; } else f += ch;\n    } else if (ch === '\"') q = true;\n    else if (ch === d) { row.push(f); f = ''; }\n    else if (ch === '\\n' || ch === '\\r') {\n      if (ch === '\\r' && text[i + 1] === '\\n') i++;\n      row.push(f); f = ''; rows.push(row); row = [];\n    } else f += ch;\n  }\n  if (f !== '' || row.length) { row.push(f); rows.push(row); }\n  return rows.filter(r => r.some(x => String(x).trim() !== ''));\n}\nfunction fmix(h) { h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; return h >>> 0; }\nfunction hash(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return fmix(h); }\nconst strip = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '');\nconst MONTHS = { jan:1,gen:1,ene:1,feb:2,fev:2,mar:3,apr:4,abr:4,avr:4,may:5,mag:5,mai:5,mei:5,jun:6,giu:6,jul:7,lug:7,aug:8,ago:8,aou:8,sep:9,set:9,oct:10,out:10,ott:10,nov:11,dec:12,dic:12,dez:12 };\nfunction monthFromWord(w) {\n  w = strip(w).toLowerCase();\n  if (w.startsWith('juil')) return 7; if (w.startsWith('juin')) return 6;\n  return MONTHS[w.slice(0, 3)] || null;\n}\nconst NULLISH = /^(nan|null|none|n\\/a|na|-|undefined)$/i;\nfunction validYM(y, m) { return y >= 1990 && y <= 2100 && (m === null || (m >= 1 && m <= 12)); }\nfunction parseYM(s) {\n  if (s === null || s === undefined) return null;\n  s = String(s).trim(); if (!s || NULLISH.test(s)) return null;\n  let m, y, mo = null;\n  if ((m = s.match(/(?<!\\d)((?:19|20)\\d{2})[-\\/.](\\d{1,2})(?!\\d)/))) { y = +m[1]; mo = +m[2]; }\n  else if ((m = s.match(/(?<!\\d)(\\d{1,2})[-\\/.]((?:19|20)\\d{2})(?!\\d)/))) { mo = +m[1]; y = +m[2]; }\n  else {\n    const words = s.match(/[A-Za-zÀ-ÿ]{3,}/g) || [];\n    for (const w of words) { const x = monthFromWord(w); if (x) { mo = x; break; } }\n    const ym = s.match(/(?<!\\d)((?:19|20)\\d{2})(?!\\d)/);\n    if (ym) y = +ym[1];\n    else { const y2 = s.match(/[A-Za-zÀ-ÿ]{3,}[-\\s'’]*(\\d{2})\\s*$/); if (y2 && mo) y = 2000 + +y2[1]; }\n  }\n  if (!y || !validYM(y, mo)) return null;\n  return { year: y, month: mo };\n}\nfunction parsePublished(s) {\n  if (s === null || s === undefined) return null;\n  s = String(s).trim(); if (!s || NULLISH.test(s)) return null;\n  let m = s.match(/(?<!\\d)((?:19|20)\\d{2})-(\\d{2})-(\\d{2})/);\n  if (m) return { year: +m[1], month: +m[2], day: +m[3] };\n  m = s.match(/^(\\d{1,2})[\\/.](\\d{1,2})[\\/.]((?:19|20)\\d{2})/);\n  if (m) { const a = +m[1], b = +m[2]; if (a > 12) return { year: +m[3], month: b, day: a }; if (b > 12) return { year: +m[3], month: a, day: b }; return null; } // ambiguo -> non interpretato\n  const d = new Date(s);\n  if (!isNaN(d)) return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };\n  const p = parseYM(s); if (p && p.month) return { year: p.year, month: p.month, day: null };\n  return null;\n}\nconst pct = (a, b) => b ? Math.round(1000 * a / b) / 10 : 0;\nfunction quantile(arr, q) { if (!arr.length) return null; const a = [...arr].sort((x, y) => x - y); const p = (a.length - 1) * q; const lo = Math.floor(p), hi = Math.ceil(p); return a[lo] + (a[hi] - a[lo]) * (p - lo); }\n\n// ---------- parsing ----------\nconst delim = detectDelimiter(raw);\nconst table = parseCSV(raw, delim);\nif (table.length < 2) throw new Error('CSV vuoto o non leggibile: ' + cfg.csvPath);\nconst header = table[0].map(h => String(h).replace(/^﻿/, '').trim());\nconst EXPECTED = ['review_id', 'title', 'rating', 'travelDate', 'publishedDate', 'text'];\nconst idx = {};\nfor (const e of EXPECTED) { const i = header.findIndex(h => h.toLowerCase() === e.toLowerCase()); if (i >= 0) idx[e] = i; }\nconst missingCols = EXPECTED.filter(e => idx[e] === undefined);\nif (missingCols.length) throw new Error('Colonne mancanti nel CSV: ' + missingCols.join(', ') + '. Intestazione trovata: ' + header.join(' | '));\n\nconst excluded = []; const seen = new Set(); const valid = [];\nlet badRating = 0, travelMissing = 0, travelUnparsable = 0, pubMissing = 0, pubUnparsable = 0, textMissing = 0, shortText = 0, noisy = 0, ctrl = 0;\nconst dataRows = table.slice(1);\nfor (let r = 0; r < dataRows.length; r++) {\n  const row = dataRows[r];\n  const get = k => (row[idx[k]] === undefined ? '' : String(row[idx[k]]));\n  const id = get('review_id').trim();\n  if (!id) { excluded.push({ row: r + 2, review_id: null, reason: 'review_id mancante' }); continue; }\n  if (seen.has(id)) { excluded.push({ row: r + 2, review_id: id, reason: 'review_id duplicato (mantenuta la prima occorrenza)' }); continue; }\n  const cleaner = s => { const c = s.replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/g, ''); if (c !== s) ctrl++; return c.replace(/\\s+/g, ' ').trim(); };\n  const title = cleaner(get('title')); const text = cleaner(get('text'));\n  if (!title && !text) { excluded.push({ row: r + 2, review_id: id, reason: 'titolo e testo vuoti: nulla da classificare' }); seen.add(id); continue; }\n  seen.add(id);\n  if (!text) textMissing++;\n  if (text && text.length < 30) shortText++;\n  if (/<\\/?[a-z][^>]*>|https?:\\/\\//i.test(text)) noisy++;\n  let rating = parseFloat(get('rating').replace(',', '.'));\n  if (!(rating >= 1 && rating <= 5)) { rating = null; badRating++; }\n  const tRaw = get('travelDate').trim(), pRaw = get('publishedDate').trim();\n  const t = parseYM(tRaw), p = parsePublished(pRaw);\n  if (!tRaw || NULLISH.test(tRaw)) travelMissing++; else if (!t) travelUnparsable++;\n  if (!pRaw || NULLISH.test(pRaw)) pubMissing++; else if (!p) pubUnparsable++;\n  let lag = null;\n  if (t && t.month && p) lag = (p.year * 12 + p.month) - (t.year * 12 + t.month);\n  valid.push({\n    review_id: id, title, text, rating,\n    travel_raw: tRaw || null, travel_year: t ? t.year : null, travel_month: t ? t.month : null,\n    published_raw: pRaw || null, published_year: p ? p.year : null, published_month: p ? p.month : null,\n    lag_months: lag\n  });\n}\n\n// ---------- limitatore + campioni (deterministici, indipendenti dall'ordine del file) ----------\nconst seed = String(cfg.seed);\nconst maxN = Number(cfg.maxRecords) || 0;\nconst byHash = [...valid].sort((a, b) => hash(seed + ':' + a.review_id) - hash(seed + ':' + b.review_id) || (a.review_id < b.review_id ? -1 : 1));\nlet selectedIds;\nif (maxN > 0 && maxN < valid.length) selectedIds = new Set(byHash.slice(0, maxN).map(r => r.review_id));\nelse selectedIds = new Set(valid.map(r => r.review_id));\nconst reviews = valid.filter(r => selectedIds.has(r.review_id));      // ordine originale del file\nconst order = byHash.filter(r => selectedIds.has(r.review_id));        // ordine pseudo-casuale riproducibile\nconst n = reviews.length;\nconst discN = Math.min(Number(cfg.discoverySampleSize), Math.floor(n * 0.5));\nconst valN = Math.min(Number(cfg.validationSampleSize), Math.floor(n * 0.25));\nconst discoveryIds = order.slice(0, discN).map(r => r.review_id);\nconst validationIds = order.slice(discN, discN + valN).map(r => r.review_id);\nconst runLabel = (maxN > 0 && maxN < valid.length) ? 'test_' + maxN : 'full';\n\nconst lens = reviews.map(r => r.text.length);\nconst qc = {\n  csv_path: cfg.csvPath, delimiter_detected: delim === '\\t' ? 'TAB' : delim, columns_found: header,\n  rows_in_file: dataRows.length, rows_excluded: excluded.length, excluded_rows: excluded,\n  rows_valid: valid.length, rows_selected_after_limiter: n, limiter_maxRecords: maxN, run_label: runLabel,\n  rating_invalid_or_missing: badRating,\n  travelDate: { missing: travelMissing, unparsable: travelUnparsable, usable: valid.length - travelMissing - travelUnparsable, usable_pct: pct(valid.length - travelMissing - travelUnparsable, valid.length) },\n  publishedDate: { missing: pubMissing, unparsable: pubUnparsable, usable: valid.length - pubMissing - pubUnparsable, usable_pct: pct(valid.length - pubMissing - pubUnparsable, valid.length) },\n  text: { empty_text_with_title: textMissing, shorter_than_30_chars: shortText, with_html_or_urls: noisy, with_control_chars_removed: ctrl,\n          length_chars: { min: Math.min(...lens), p50: quantile(lens, .5), p90: quantile(lens, .9), max: Math.max(...lens) },\n          longer_than_textMaxChars: lens.filter(l => l > cfg.textMaxChars).length },\n  warnings: []\n};\nif (dataRows.length !== 1927) qc.warnings.push(`Righe nel file: ${dataRows.length} (atteso 1927 per il dataset di riferimento).`);\nif (excluded.length) qc.warnings.push(`${excluded.length} righe escluse (vedi excluded_rows).`);\nif (qc.travelDate.unparsable) qc.warnings.push(`${qc.travelDate.unparsable} valori travelDate non interpretabili: verificare il formato.`);\nif (qc.publishedDate.unparsable) qc.warnings.push(`${qc.publishedDate.unparsable} valori publishedDate non interpretabili (date ambigue gg/mm non interpretate).`);\nqc.sampling = { seed, discovery_sample_size: discoveryIds.length, validation_sample_size: validationIds.length, rule: 'ordinamento per hash(seed:review_id); discovery = primi N; validazione = successivi M; insiemi disgiunti' };\n\nreturn [{ json: { config: { ...cfg, runLabel }, qc, reviews, discoveryIds, validationIds } }];\n"
+      },
+      "id": "a46deccc-1897-5665-8c05-a4101643ff19",
+      "name": "Parse CSV & quality checks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Scrive data_quality.json e gli id dei campioni\nconst d = $input.first().json; const cfg = d.config;\nconst outDir = cfg.outputDir.replace(/\\/+$/, ''); const prefix = cfg.runLabel;\nconst mk = async (name, str, mime = 'application/json') => ({ json: { path: `${outDir}/${prefix}_${name}` }, binary: { data: await this.helpers.prepareBinaryData(Buffer.from(str, 'utf8'), `${prefix}_${name}`, mime) } });\nreturn [\n  await mk('data_quality.json', JSON.stringify(d.qc, null, 2)),\n  await mk('sample_ids.json', JSON.stringify({ run_label: prefix, seed: cfg.seed, discovery_ids: d.discoveryIds, validation_ids: d.validationIds }, null, 2))\n];\n"
+      },
+      "id": "039f5c52-63a9-5beb-946f-7241aefe6464",
+      "name": "Files - data quality",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $json.path }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "62ce7a3d-4a30-52c6-8001-0b8d33a63e65",
+      "name": "Write data quality",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// STAGE 2a - Discovery: richieste a OpenAI su lotti del campione di discovery (nessun rating in input)\nconst d = $input.first().json; const cfg = d.config;\nconst byId = new Map(d.reviews.map(r => [r.review_id, r]));\nconst sample = d.discoveryIds.map(id => byId.get(id));\nconst SYS = `You are analysing guest reviews of a luxury hotel. Reviews are in many languages.\nTASK: list the specific ASPECTS of the hotel experience on which guests express a judgement (positive or negative) in the reviews you receive.\nAspects must EMERGE from the reviews: do not use any predefined list and do not invent aspects that no review supports.\nRULES:\n- An aspect is a specific, recurring theme of the stay on which a guest gives an opinion (e.g. a service, a place, a facility, a process), not a feeling and not a generic word such as \"experience\" or \"hotel\".\n- Granularity: specific enough to be actionable for hotel management (prefer \"breakfast\" over \"food_and_beverage_and_everything\"), general enough to recur across many reviews.\n- name: short English snake_case identifier (1-3 words, ascii lowercase).\n- description: one sentence defining what the aspect covers.\n- n_reviews: how many reviews IN THIS BATCH express a judgement on it.\n- example_review_ids: up to 3 review_ids from this batch that mention it.\n- Do not output sentiment. Ignore anything that is not an opinion about the stay.\n- Return only aspects supported by the batch. Output valid JSON following the schema.`;\nconst schema = { type: 'object', additionalProperties: false, required: ['aspects'], properties: { aspects: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'description', 'n_reviews', 'example_review_ids'], properties: { name: { type: 'string' }, description: { type: 'string' }, n_reviews: { type: 'integer' }, example_review_ids: { type: 'array', items: { type: 'string' } } } } } } };\nconst size = Number(cfg.discoveryBatchSize) || 25; const out = [];\nfor (let i = 0; i < sample.length; i += size) {\n  const chunk = sample.slice(i, i + size).map(r => ({ review_id: r.review_id, title: r.title, text: r.text.slice(0, 1500) }));\n  const body = { model: cfg.model, messages: [{ role: 'system', content: SYS }, { role: 'user', content: 'Reviews (JSON):\\n' + JSON.stringify(chunk) }], response_format: { type: 'json_schema', json_schema: { name: 'aspect_discovery', strict: true, schema } } };\n  if (Number(cfg.temperature) >= 0) body.temperature = Number(cfg.temperature);\n  if (Number(cfg.openaiSeed) > 0) body.seed = Number(cfg.openaiSeed);\n  out.push({ json: { batch_no: out.length + 1, n_reviews: chunk.length, body } });\n}\nreturn out;\n"
+      },
+      "id": "4aeb11b6-4b4a-5ac2-b1e3-6376e79a3044",
+      "name": "Prepare discovery requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 180000,
+          "batching": {
+            "batch": {
+              "batchSize": 3,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "64c883f1-9439-5f78-97bc-2cf355915923",
+      "name": "OpenAI - Discovery",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 4000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// STAGE 2b - Raccoglie le proposte di aspetti dai lotti e prepara la richiesta di consolidamento\nconst cfg = $('Config').first().json;\nconst meta = $('Prepare discovery requests').all();\nconst items = $input.all();\nconst merged = new Map(); let failed = 0; const errors = [];\nitems.forEach((it, i) => {\n  try {\n    if (it.json.error) throw new Error(typeof it.json.error === 'string' ? it.json.error : JSON.stringify(it.json.error).slice(0, 300));\n    const parsed = JSON.parse(it.json.choices[0].message.content);\n    for (const a of parsed.aspects) {\n      const name = String(a.name || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');\n      if (!name) continue;\n      const m = merged.get(name) || { name, descriptions: [], n_reviews: 0, n_batches: 0, example_review_ids: [] };\n      m.n_reviews += Math.max(0, Number(a.n_reviews) || 0); m.n_batches += 1;\n      if (m.descriptions.length < 3 && a.description) m.descriptions.push(String(a.description));\n      for (const id of (a.example_review_ids || [])) if (m.example_review_ids.length < 5 && !m.example_review_ids.includes(id)) m.example_review_ids.push(id);\n      merged.set(name, m);\n    }\n  } catch (e) { failed++; errors.push({ batch_no: i + 1, error: String(e.message).slice(0, 300) }); }\n});\nif (!merged.size) throw new Error('Discovery fallita: nessuna proposta valida. Errori: ' + JSON.stringify(errors));\nif (failed > Math.ceil(items.length * 0.3)) throw new Error(`Discovery: troppi lotti falliti (${failed}/${items.length}). Controllare credenziali/modello. ${JSON.stringify(errors)}`);\nconst proposals = [...merged.values()].sort((a, b) => b.n_reviews - a.n_reviews || a.name.localeCompare(b.name));\nconst sampleSize = meta.reduce((s, m) => s + m.json.n_reviews, 0);\nconst SYS = `You consolidate a list of candidate aspects, proposed independently on several batches of guest reviews of a luxury hotel, into ONE shared taxonomy.\nGOAL: a taxonomy that can be applied consistently to every review of the hotel.\nRULES:\n- Merge synonyms, near-duplicates and overlapping proposals; keep distinct aspects that management would act on separately.\n- Final size: between 10 and 22 aspects. Prefer aspects supported by many reviews; drop proposals supported by very few reviews unless clearly distinct and hotel-controllable (list them in \"dropped\" with the reason).\n- Aspects must be mutually distinguishable: write clear boundaries.\n- Every proposal name must appear exactly once, either in the \"merged_from\" of one final aspect or in \"dropped\".\n- name: English snake_case, ascii lowercase, unique. label_it: short Italian label. description: Italian, one or two sentences. include: Italian, what belongs to it. exclude: Italian, what does NOT belong (and which aspect it belongs to instead).\n- Do NOT create a catch-all/\"other\" aspect: it is added separately.\n- Use only information present in the proposals. Output valid JSON following the schema.`;\nconst schema = { type: 'object', additionalProperties: false, required: ['aspects', 'dropped'], properties: {\n  aspects: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'label_it', 'description', 'include', 'exclude', 'merged_from'], properties: { name: { type: 'string' }, label_it: { type: 'string' }, description: { type: 'string' }, include: { type: 'string' }, exclude: { type: 'string' }, merged_from: { type: 'array', items: { type: 'string' } } } } },\n  dropped: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'reason'], properties: { name: { type: 'string' }, reason: { type: 'string' } } } } } };\nconst body = { model: cfg.modelStrong, messages: [{ role: 'system', content: SYS }, { role: 'user', content: `Reviews analysed in discovery: ${sampleSize}. Candidate aspects (n_reviews = sum over batches of reviews mentioning it; n_batches = number of batches where it was proposed):\\n` + JSON.stringify(proposals.map(p => ({ name: p.name, descriptions: p.descriptions, n_reviews: p.n_reviews, n_batches: p.n_batches }))) }], response_format: { type: 'json_schema', json_schema: { name: 'taxonomy', strict: true, schema } } };\nif (Number(cfg.temperature) >= 0) body.temperature = Number(cfg.temperature);\nif (Number(cfg.openaiSeed) > 0) body.seed = Number(cfg.openaiSeed);\nreturn [{ json: { body, proposals, discovery_stats: { batches: items.length, failed_batches: failed, errors, reviews_in_sample: sampleSize } } }];\n"
+      },
+      "id": "bb1f740d-8f1f-588d-aa10-7e8122d7099b",
+      "name": "Parse discovery & build consolidation request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "6be02e5a-2c6d-53d8-be63-e0e7776d87c8",
+      "name": "OpenAI - Consolidate taxonomy",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 4000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// STAGE 2c - Valida il consolidamento, aggiunge l'aspetto residuale e documenta la tassonomia\nconst cfg = $('Config').first().json;\nconst prev = $('Parse discovery & build consolidation request').first().json;\nconst resp = $input.first().json;\nif (resp.error) throw new Error('Consolidamento tassonomia fallito: ' + JSON.stringify(resp.error).slice(0, 400));\nconst parsed = JSON.parse(resp.choices[0].message.content);\nconst propByName = new Map(prev.proposals.map(p => [p.name, p]));\nconst used = new Set(); const names = new Set(); const aspects = [];\nfor (const a of parsed.aspects) {\n  const name = String(a.name).toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');\n  if (!/^[a-z][a-z0-9_]*$/.test(name)) throw new Error('Nome aspetto non valido: ' + a.name);\n  if (names.has(name)) throw new Error('Aspetto duplicato nella tassonomia: ' + name);\n  if (name === 'other') continue; // riservato\n  names.add(name);\n  const mf = (a.merged_from || []).filter(x => propByName.has(x));\n  mf.forEach(x => used.add(x));\n  aspects.push({ name, label_it: a.label_it, description: a.description, include: a.include, exclude: a.exclude, merged_from: mf,\n    discovery_support: { n_reviews_mentions: mf.reduce((s, x) => s + propByName.get(x).n_reviews, 0), n_proposals_merged: mf.length } });\n}\nif (aspects.length < 6 || aspects.length > 30) throw new Error('Tassonomia con numero di aspetti anomalo: ' + aspects.length);\nconst unmapped = prev.proposals.map(p => p.name).filter(x => !used.has(x) && !(parsed.dropped || []).some(d => d.name === x));\naspects.push({ name: 'other', label_it: 'Altro', description: \"Aspetto residuale tecnico: giudizio esplicito su un tema dell'esperienza non riconducibile a nessun altro aspetto. Da usare solo se nessun altro aspetto è pertinente.\", include: 'Giudizi espliciti non coperti dagli altri aspetti.', exclude: 'Qualsiasi tema coperto da un altro aspetto.', merged_from: [], discovery_support: { n_reviews_mentions: 0, n_proposals_merged: 0 }, technical: true });\nconst taxonomy = { version: 1, run_label: cfg.runLabel, generated_with_model: cfg.modelStrong, discovery: prev.discovery_stats, n_aspects: aspects.length, aspects,\n  dropped_proposals: parsed.dropped || [], unmapped_proposals: unmapped, note: \"L'aspetto 'other' è l'unico elemento non emerso dalla discovery: garantisce la copertura senza forzare classificazioni errate.\" };\nconst md = [`# Tassonomia degli aspetti (${cfg.runLabel})`, '',\n  `Generata dalla discovery su ${prev.discovery_stats.reviews_in_sample} recensioni (${prev.discovery_stats.batches} lotti, ${prev.discovery_stats.failed_batches} falliti) e consolidata dal modello ${cfg.modelStrong}.`, '',\n  '| Aspetto | Etichetta | Descrizione | Include | Esclude | Menzioni in discovery |', '|---|---|---|---|---|---|',\n  ...aspects.map(a => `| \\`${a.name}\\` | ${a.label_it} | ${a.description} | ${a.include} | ${a.exclude} | ${a.discovery_support.n_reviews_mentions || '-'} |`), '',\n  '## Proposte scartate', ...(taxonomy.dropped_proposals.length ? taxonomy.dropped_proposals.map(x => `- \\`${x.name}\\`: ${x.reason}`) : ['- nessuna']), '',\n  ...(unmapped.length ? ['## Proposte non assegnate dal modello (da revisionare)', ...unmapped.map(x => `- \\`${x}\\``), ''] : []),\n  \"Nota: `other` è un aspetto residuale tecnico, non emerso dalla discovery.\"].join('\\n');\nreturn [{ json: { taxonomy, taxonomy_md: md, proposals: prev.proposals } }];\n"
+      },
+      "id": "b56c89a0-f38e-5905-87d4-cf3acdf37e4f",
+      "name": "Build taxonomy",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json; const cfg = $('Config').first().json;\nconst outDir = cfg.outputDir.replace(/\\/+$/, ''); const prefix = $('Parse CSV & quality checks').first().json.config.runLabel;\nconst mk = async (name, str, mime = 'application/json') => ({ json: { path: `${outDir}/${prefix}_${name}` }, binary: { data: await this.helpers.prepareBinaryData(Buffer.from(str, 'utf8'), `${prefix}_${name}`, mime) } });\nconst guide = ['# Guida all\\'annotazione manuale (campione di validazione)', '',\n  'Annota ogni recensione del file `*_validation_sample_template.csv` SENZA consultare i risultati del modello.', '',\n  '- `human_overall_sentiment`: positive | negative | mixed | neutral. Basati solo sul testo (non su rating o altri dati).',\n  '- `human_aspects`: elenco `aspetto:sentiment` separato da `;`, es. `staff:positive;room:negative`. Sentiment: positive | negative | neutral. Includi solo aspetti su cui l\\'ospite esprime un giudizio.',\n  '- `human_needs_attention`: yes | no. \"yes\" solo per problemi gestibili dall\\'hotel riconducibili a urgenza, sicurezza o recupero dell\\'ospite. Un rating basso, da solo, non è un motivo.',\n  '- `human_attention_note`: motivo breve se yes.', '', '## Aspetti ammessi', '',\n  ...d.taxonomy.aspects.map(a => `- \\`${a.name}\\` (${a.label_it}): ${a.description} Include: ${a.include} Esclude: ${a.exclude}`)].join('\\n');\nreturn [\n  await mk('taxonomy.json', JSON.stringify(d.taxonomy, null, 2)),\n  await mk('taxonomy.md', d.taxonomy_md, 'text/markdown'),\n  await mk('discovery_proposals.json', JSON.stringify(d.proposals, null, 2)),\n  await mk('annotation_guide.md', guide, 'text/markdown')\n];\n"
+      },
+      "id": "853cce32-ad21-5a1a-b4bf-b3fc29ae03f8",
+      "name": "Files - taxonomy",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $json.path }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "09f64de5-e607-50fc-a96b-3dde8c4bbb38",
+      "name": "Write taxonomy",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// STAGE 3a - Classificazione: una richiesta per recensione, con la tassonomia definitiva (nessun rating in input)\nconst tax = $input.first().json.taxonomy;\nconst qc = $('Parse CSV & quality checks').first().json; const cfg = qc.config;\nconst names = tax.aspects.map(a => a.name);\nconst SYS = `You are an expert analyst of guest reviews of a luxury hotel. You receive ONE review (title + text) in any language and return a structured JSON classification.\nBase every decision ONLY on the review text. Never invent facts. No star rating is provided and none must be assumed.\n\n1) language: ISO 639-1 code of the main language of the review text (e.g. en, it, fr, de, es). Use \"und\" only if impossible.\n\n2) overall_sentiment (whole review):\n- positive: judgements are predominantly positive, no significant criticism.\n- negative: judgements are predominantly negative, no significant praise.\n- mixed: both significant praise and significant criticism are present.\n- neutral: no evaluative judgement (purely factual/descriptive) or genuinely balanced indifference.\n\n3) aspects: use ONLY the aspect names of the shared taxonomy below. Include an aspect only if the guest expresses an opinion on it (explicitly or unmistakably implied). One entry per aspect, never repeated. Do not include aspects that are not mentioned.\nSentiment per aspect: positive | negative | neutral (neutral = mentioned with no clear judgement, or equally positive and negative on the same aspect). Judge each aspect on its own: a negative review can contain positive aspects and vice versa. Handle negation, irony and comparisons correctly. Use \"other\" only when no taxonomy aspect fits.\n\nTAXONOMY:\n${tax.aspects.map(a => `- ${a.name}: ${a.description} INCLUDES: ${a.include} EXCLUDES: ${a.exclude}`).join('\\n')}\n\n4) needs_attention: true ONLY if the review reports a problem that the hotel could have managed or can still act on, falling in one of:\n- urgency: a situation needing prompt intervention (e.g. no hot water, broken air conditioning/heating, room unusable, leak, severe noise preventing sleep, lift or key failures, serious hygiene issues).\n- safety: a situation that may endanger guests (e.g. theft or break-in, unsafe access, fire/electrical/food-safety hazards, injury, aggressive or inappropriate behaviour, insecurity).\n- guest_recovery: a service failure or staff behaviour that calls for a corrective gesture by the hotel (e.g. rudeness, overcharging or billing errors not resolved, lost or damaged belongings, reservation or promised service not honoured, complaint ignored, serious breakdown of service).\nDo NOT flag: a low opinion alone; generic dissatisfaction, taste, price-vs-expectation, or unmet personal preferences without a concrete manageable failure; things outside the hotel's control (weather, city, other guests' events, airline); minor flaws. When in doubt about severity, do not flag.\nIf flagged: attention_category = one of urgency|safety|guest_recovery, and attention_reason = 1-2 sentences IN ITALIAN, specific, citing only what the review says. If not flagged: attention_category = null and attention_reason = null.\n\nReturn review_id exactly as given. Output valid JSON following the schema.`;\nconst schema = { type: 'object', additionalProperties: false, required: ['review_id', 'language', 'overall_sentiment', 'aspects', 'needs_attention', 'attention_category', 'attention_reason'], properties: {\n  review_id: { type: 'string' }, language: { type: 'string' },\n  overall_sentiment: { type: 'string', enum: ['positive', 'negative', 'mixed', 'neutral'] },\n  aspects: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['aspect', 'sentiment'], properties: { aspect: { type: 'string', enum: names }, sentiment: { type: 'string', enum: ['positive', 'negative', 'neutral'] } } } },\n  needs_attention: { type: 'boolean' },\n  attention_category: { anyOf: [{ type: 'string', enum: ['urgency', 'safety', 'guest_recovery'] }, { type: 'null' }] },\n  attention_reason: { anyOf: [{ type: 'string' }, { type: 'null' }] } } };\nconst max = Number(cfg.textMaxChars) || 4000;\nreturn qc.reviews.map(r => {\n  const body = { model: cfg.model, messages: [{ role: 'system', content: SYS }, { role: 'user', content: JSON.stringify({ review_id: r.review_id, title: r.title, text: r.text.slice(0, max) }) }], response_format: { type: 'json_schema', json_schema: { name: 'review_classification', strict: true, schema } } };\n  if (Number(cfg.temperature) >= 0) body.temperature = Number(cfg.temperature);\n  if (Number(cfg.openaiSeed) > 0) body.seed = Number(cfg.openaiSeed);\n  return { json: { review_id: r.review_id, body } };\n});\n"
+      },
+      "id": "1448b528-5ea5-5352-b716-f545c71d1fe2",
+      "name": "Prepare classification requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 180000,
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "c098c8fb-6a36-5a15-8b28-675652b1ede6",
+      "name": "OpenAI - Classify review",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 4000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// STAGE 4 - Validazione e normalizzazione degli output (schema, tassonomia, dedup, completezza)\nconst qc = $('Parse CSV & quality checks').first().json; const reviews = qc.reviews;\nconst tax = $('Build taxonomy').first().json.taxonomy; const aspectSet = new Set(tax.aspects.map(a => a.name));\nconst reqs = $('Prepare classification requests').all();\nconst items = $input.all();\nconst OVERALL = ['positive', 'negative', 'mixed', 'neutral'], ASP = ['positive', 'negative', 'neutral'];\nconst CAT = { urgency: 'Urgenza', safety: 'Sicurezza', guest_recovery: 'Recupero ospite' };\nconst byId = new Map(); const failed = []; const notes = [];\nconst stats = { http_errors: 0, parse_errors: 0, invalid_overall: 0, review_id_echo_mismatch: 0, aspects_not_in_taxonomy_dropped: 0, aspects_invalid_sentiment_dropped: 0, aspects_duplicate_merged: 0, aspects_duplicate_conflicting: 0, attention_without_reason: 0, language_normalized: 0, attention_flag_without_category: 0 };\nitems.forEach((it, i) => {\n  const pi = it.pairedItem; const k = (pi && typeof pi === 'object' && !Array.isArray(pi) && pi.item !== undefined) ? pi.item : i;\n  const id = reqs[k].json.review_id;\n  try {\n    if (it.json.error) { stats.http_errors++; throw new Error('HTTP/OpenAI: ' + (typeof it.json.error === 'string' ? it.json.error : JSON.stringify(it.json.error)).slice(0, 250)); }\n    const choice = it.json.choices && it.json.choices[0];\n    if (!choice || choice.finish_reason === 'length' || (choice.message && choice.message.refusal)) throw new Error('risposta incompleta o rifiutata: ' + (choice ? (choice.finish_reason + ' ' + (choice.message.refusal || '')) : 'nessuna choice'));\n    let p; try { p = JSON.parse(choice.message.content); } catch (e) { stats.parse_errors++; throw new Error('JSON non valido'); }\n    if (p.review_id !== id) stats.review_id_echo_mismatch++;\n    const o = String(p.overall_sentiment || '').toLowerCase().trim();\n    if (!OVERALL.includes(o)) { stats.invalid_overall++; throw new Error('overall_sentiment non valido: ' + p.overall_sentiment); }\n    let lang = String(p.language || '').toLowerCase().trim().slice(0, 2);\n    if (!/^[a-z]{2}$/.test(lang)) { lang = 'und'; stats.language_normalized++; }\n    const seen = new Map(); const nn = [];\n    for (const a of (Array.isArray(p.aspects) ? p.aspects : [])) {\n      const an = String(a.aspect || '').toLowerCase().trim(); const s = String(a.sentiment || '').toLowerCase().trim();\n      if (!aspectSet.has(an)) { stats.aspects_not_in_taxonomy_dropped++; nn.push('aspetto fuori tassonomia scartato: ' + a.aspect); continue; }\n      if (!ASP.includes(s)) { stats.aspects_invalid_sentiment_dropped++; nn.push('sentiment aspetto non valido scartato: ' + an); continue; }\n      if (seen.has(an)) { stats.aspects_duplicate_merged++; if (seen.get(an) !== s) { stats.aspects_duplicate_conflicting++; nn.push(`aspetto duplicato con sentiment in conflitto (${an}): mantenuto il primo`); } continue; }\n      seen.set(an, s);\n    }\n    const aspects = [...seen].map(([aspect, sentiment]) => ({ aspect, sentiment }));\n    let na = p.needs_attention === true; let cat = na && CAT[p.attention_category] ? p.attention_category : null; let reason = null;\n    if (na) {\n      if (!cat) stats.attention_flag_without_category++;\n      reason = String(p.attention_reason || '').trim();\n      if (!reason) { stats.attention_without_reason++; reason = 'Segnalazione priva di motivazione da parte del modello: verifica manuale necessaria.'; }\n      else if (cat && !reason.toLowerCase().startsWith(CAT[cat].toLowerCase())) reason = CAT[cat] + ': ' + reason;\n    }\n    byId.set(id, { rec: { review_id: id, language: lang, overall_sentiment: o, aspects, needs_attention: na, attention_reason: na ? reason : null }, cat: na ? cat : null, notes: nn });\n  } catch (e) { failed.push({ review_id: id, error: String(e.message).slice(0, 300) }); }\n});\n// completezza: ogni recensione selezionata deve essere in results oppure in failed\nconst results = []; const enriched = []; const failedIds = new Set(failed.map(f => f.review_id));\nfor (const r of reviews) {\n  const x = byId.get(r.review_id);\n  if (x) { results.push(x.rec); enriched.push({ review_id: r.review_id, attention_category: x.cat, notes: x.notes }); }\n  else if (!failedIds.has(r.review_id)) failed.push({ review_id: r.review_id, error: 'nessuna risposta ricevuta' });\n}\n// consistenza (solo diagnostica, nessuna correzione automatica)\nconst cons = { positive_with_negative_aspects: 0, negative_with_positive_aspects: 0, mixed_without_both_polarities: 0, no_aspects: 0 };\nfor (const r of results) {\n  const hasP = r.aspects.some(a => a.sentiment === 'positive'), hasN = r.aspects.some(a => a.sentiment === 'negative');\n  if (r.overall_sentiment === 'positive' && hasN) cons.positive_with_negative_aspects++;\n  if (r.overall_sentiment === 'negative' && hasP) cons.negative_with_positive_aspects++;\n  if (r.overall_sentiment === 'mixed' && !(hasP && hasN)) cons.mixed_without_both_polarities++;\n  if (!r.aspects.length) cons.no_aspects++;\n}\nconst ids = results.map(r => r.review_id);\nconst checks = {\n  expected_reviews: reviews.length, classified: results.length, failed: failed.length,\n  complete: results.length + failed.length === reviews.length,\n  unique_ids: new Set(ids).size === ids.length\n};\nconst known = new Set(reviews.map(r => r.review_id)); checks.all_ids_known = ids.every(i => known.has(i));\nif (!checks.complete || !checks.unique_ids || !checks.all_ids_known) throw new Error('Controllo di completezza fallito: ' + JSON.stringify(checks));\nconst qa = { run_label: qc.config.runLabel, checks, normalization_stats: stats, overall_vs_aspects_consistency: cons,\n  attention_flagged: results.filter(r => r.needs_attention).length, truncated_texts: qc.qc.text.longer_than_textMaxChars,\n  message: failed.length ? `${failed.length} recensioni non classificate: rilanciare il workflow (vedi failed_reviews.json).` : 'Tutte le recensioni classificate.' };\nreturn [{ json: { results, enriched, failed, qa } }];\n"
+      },
+      "id": "11144873-543b-5a17-be4b-3ba0960f6edd",
+      "name": "Validate & normalize outputs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json; const cfg = $('Parse CSV & quality checks').first().json.config;\nconst outDir = cfg.outputDir.replace(/\\/+$/, ''); const prefix = cfg.runLabel;\nconst mk = async (name, str, mime = 'application/json') => ({ json: { path: `${outDir}/${prefix}_${name}` }, binary: { data: await this.helpers.prepareBinaryData(Buffer.from(str, 'utf8'), `${prefix}_${name}`, mime) } });\nreturn [\n  await mk('results.json', JSON.stringify(d.results, null, 2)),\n  await mk('classification_qa.json', JSON.stringify(d.qa, null, 2)),\n  await mk('failed_reviews.json', JSON.stringify(d.failed, null, 2))\n];\n"
+      },
+      "id": "435038c8-0155-5fb0-af65-98cb78970461",
+      "name": "Files - results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $json.path }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "cfbff031-0bec-50db-8bbd-4f8a32f2d000",
+      "name": "Write results",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        2860,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// STAGE 5 - Aggregazione statistica e temporale (deterministica, nessun LLM)\nconst v = $input.first().json; const qcn = $('Parse CSV & quality checks').first().json; const cfg = qcn.config;\nconst tax = $('Build taxonomy').first().json.taxonomy;\nconst label = Object.fromEntries(tax.aspects.map(a => [a.name, a.label_it]));\nconst aspectNames = tax.aspects.map(a => a.name);\nconst revById = new Map(qcn.reviews.map(r => [r.review_id, r]));\nconst enr = new Map(v.enriched.map(e => [e.review_id, e]));\nconst R = v.results.map(r => ({ ...r, ...revById.get(r.review_id), cat: (enr.get(r.review_id) || {}).attention_category }));\nconst N = R.length;\nconst r1 = x => Math.round(x * 10) / 10; const pc = (a, b) => b ? r1(100 * a / b) : 0;\nconst wilson = (k, n) => { if (!n) return 0; const z = 1.96, p = k / n, d = 1 + z * z / n, c = p + z * z / (2 * n), m = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)); return (c - m) / d; };\nconst quant = (arr, q) => { if (!arr.length) return null; const a = [...arr].sort((x, y) => x - y); const p = (a.length - 1) * q, lo = Math.floor(p), hi = Math.ceil(p); return r1(a[lo] + (a[hi] - a[lo]) * (p - lo)); };\nconst minMent = Math.min(Number(cfg.minMentionsForRanking), Math.max(3, Math.round(N * 0.01)));\nconst minMentPeriod = Number(cfg.minMentionsPerPeriod) || 10;\n\n// --- sentiment complessivo\nconst OV = ['positive', 'negative', 'mixed', 'neutral'];\nconst dist = list => { const c = Object.fromEntries(OV.map(k => [k, 0])); list.forEach(r => c[r.overall_sentiment]++); return { n: list.length, counts: c, pct: Object.fromEntries(OV.map(k => [k, pc(c[k], list.length)])) }; };\n// --- metriche per aspetto\nfunction aspectStats(list) {\n  const m = Object.fromEntries(aspectNames.map(a => [a, { mentions: 0, positive: 0, negative: 0, neutral: 0 }]));\n  list.forEach(r => r.aspects.forEach(a => { m[a.aspect].mentions++; m[a.aspect][a.sentiment]++; }));\n  return m;\n}\nconst metr = (s, n) => ({ ...s, mention_rate_pct: pc(s.mentions, n), positive_pct: pc(s.positive, s.mentions), negative_pct: pc(s.negative, s.mentions), neutral_pct: pc(s.neutral, s.mentions), net_sentiment: s.mentions ? r1(100 * (s.positive - s.negative) / s.mentions) : null });\nconst all = aspectStats(R);\nconst aspects = aspectNames.map(a => ({ aspect: a, label_it: label[a], ...metr(all[a], N), wilson_positive_lb: Math.round(1000 * wilson(all[a].positive, all[a].mentions)) / 1000, wilson_negative_lb: Math.round(1000 * wilson(all[a].negative, all[a].mentions)) / 1000, reliable: all[a].mentions >= minMent }));\nconst rankable = aspects.filter(a => a.reliable && a.aspect !== 'other');\nconst pick = (arr, f) => [...arr].sort(f).slice(0, 5).map(a => a.aspect);\nconst rankings = {\n  min_mentions_applied: minMent,\n  most_appreciated: pick(rankable.filter(a => a.positive > 0), (x, y) => y.wilson_positive_lb - x.wilson_positive_lb || y.positive - x.positive),\n  most_criticized: pick(rankable.filter(a => a.negative > 0), (x, y) => y.wilson_negative_lb - x.wilson_negative_lb || y.negative - x.negative),\n  most_mentioned: pick(aspects.filter(a => a.aspect !== 'other'), (x, y) => y.mentions - x.mentions),\n  criteria: 'Appreciati/criticati: limite inferiore di Wilson (95%) della quota di giudizi positivi/negativi sul totale delle menzioni, solo aspetti con menzioni >= soglia. Le menzioni NON misurano la soddisfazione.'\n};\n\n// --- analisi delle date\nconst withT = R.filter(r => r.travel_year), noT = R.filter(r => !r.travel_year);\nconst ycount = (list, k) => { const c = {}; list.forEach(r => { if (r[k]) c[r[k]] = (c[r[k]] || 0) + 1; }); return Object.fromEntries(Object.entries(c).sort()); };\nconst lags = R.filter(r => r.lag_months !== null && r.lag_months >= 0).map(r => r.lag_months);\nconst dates = {\n  travelDate: { usable: withT.length, missing_or_unusable: noT.length, usable_pct: pc(withT.length, N), by_year: ycount(R, 'travel_year') },\n  publishedDate: { usable: R.filter(r => r.published_year).length, by_year: ycount(R, 'published_year') },\n  lag_between_travel_and_publication_months: { n: lags.length, median: quant(lags, .5), mean: lags.length ? r1(lags.reduce((a, b) => a + b, 0) / lags.length) : null, p25: quant(lags, .25), p75: quant(lags, .75), p90: quant(lags, .9), share_over_6_months_pct: pc(lags.filter(x => x > 6).length, lags.length), share_over_12_months_pct: pc(lags.filter(x => x > 12).length, lags.length), negative_lag_anomalies: R.filter(r => r.lag_months !== null && r.lag_months < 0).length },\n  decision: \"Asse temporale = travelDate (momento in cui l'esperienza è stata vissuta). publishedDate usata solo per distribuzione delle pubblicazioni e ritardo soggiorno-recensione. Recensioni senza travelDate escluse dall'analisi temporale e conteggiate a parte.\"\n};\n\n// --- periodi annuali con accorpamento\nconst minPer = Number(cfg.minReviewsPerPeriod) || 35;\nconst years = Object.keys(dates.travelDate.by_year).map(Number).sort((a, b) => a - b);\nlet groups = [], cur = [], curN = 0;\nfor (const y of years) { cur.push(y); curN += dates.travelDate.by_year[y]; if (curN >= minPer) { groups.push(cur); cur = []; curN = 0; } }\nif (cur.length) { if (groups.length) groups[groups.length - 1].push(...cur); else groups.push(cur); }\nconst periods = groups.map(g => {\n  const list = withT.filter(r => r.travel_year >= g[0] && r.travel_year <= g[g.length - 1]);\n  const st = aspectStats(list); const rated = list.filter(r => r.rating);\n  return { label: g.length > 1 ? `${g[0]}-${g[g.length - 1]}` : String(g[0]), years: g, n_reviews: list.length, avg_rating: rated.length ? Math.round(100 * rated.reduce((a, r) => a + r.rating, 0) / rated.length) / 100 : null,\n    overall_sentiment: dist(list), attention_flagged: list.filter(r => r.needs_attention).length,\n    median_lag_months: quant(list.filter(r => r.lag_months !== null && r.lag_months >= 0).map(r => r.lag_months), .5),\n    aspects: Object.fromEntries(aspectNames.map(a => [a, metr(st[a], list.length)])) };\n});\nconst trends = aspects.filter(a => a.aspect !== 'other' && a.mentions > 0).map(a => {\n  const series = periods.map(p => { const s = p.aspects[a.aspect]; return { period: p.label, mentions: s.mentions, positive: s.positive, negative: s.negative, net_sentiment: s.net_sentiment, reliable: s.mentions >= minMentPeriod }; });\n  const rel = series.filter(s => s.reliable); let delta = null, dir = 'dati insufficienti';\n  if (rel.length >= 2) { delta = r1(rel[rel.length - 1].net_sentiment - rel[0].net_sentiment); dir = delta >= 10 ? 'in miglioramento' : delta <= -10 ? 'in peggioramento' : 'stabile'; }\n  return { aspect: a.aspect, label_it: a.label_it, total_mentions: a.mentions, series, first_reliable_period: rel.length ? rel[0].period : null, last_reliable_period: rel.length ? rel[rel.length - 1].period : null, delta_net_sentiment_points: delta, direction: dir };\n});\n\n// --- segnalazioni\nconst flagged = R.filter(r => r.needs_attention);\nconst ymKey = r => (r.travel_year ? r.travel_year * 100 + (r.travel_month || 0) : 0);\nconst attention = {\n  count: flagged.length, pct_of_reviews: pc(flagged.length, N),\n  by_category: Object.fromEntries(['urgency', 'safety', 'guest_recovery', null].map(c => [c || 'unspecified', flagged.filter(r => (r.cat || null) === c).length])),\n  by_period: periods.map(p => ({ period: p.label, flagged: p.attention_flagged, pct: pc(p.attention_flagged, p.n_reviews) })),\n  without_travel_date: flagged.filter(r => !r.travel_year).length,\n  note: \"Le segnalazioni sono indipendenti dall'anzianità del soggiorno: la direzione dovrebbe dare priorità a quelle più recenti.\",\n  reviews: [...flagged].sort((a, b) => ymKey(b) - ymKey(a) || (a.review_id < b.review_id ? -1 : 1)).map(r => ({ review_id: r.review_id, travel_date: r.travel_year ? `${r.travel_year}${r.travel_month ? '-' + String(r.travel_month).padStart(2, '0') : ''}` : null, category: r.cat || null, reason: r.attention_reason, overall_sentiment: r.overall_sentiment }))\n};\n\n// --- controllo di coerenza con il rating (solo audit, il rating NON è usato dalla classificazione)\nconst cross = {}; R.forEach(r => { const k = r.rating ? String(r.rating) : 'n/d'; cross[k] = cross[k] || Object.fromEntries(OV.map(o => [o, 0])); cross[k][r.overall_sentiment]++; });\nconst sus = R.filter(r => r.rating && ((r.rating >= 4 && r.overall_sentiment === 'negative') || (r.rating <= 2 && r.overall_sentiment === 'positive'))).map(r => r.review_id);\nconst consistency = { rating_vs_overall_sentiment: cross, suspicious_rating_sentiment_pairs: { count: sus.length, review_ids: sus.slice(0, 100), note: 'Rating alto con sentiment negativo o rating basso con sentiment positivo: da ispezionare, non corretti automaticamente.' }, classification_qa: v.qa };\n\nconst aggregations = {\n  meta: { run_label: cfg.runLabel, generated_at: new Date().toISOString(), model: cfg.model, n_reviews_classified: N, n_reviews_failed: v.failed.length, n_reviews_in_file: qcn.qc.rows_in_file, n_excluded_in_qc: qcn.qc.rows_excluded\n  },\n  overall_sentiment: dist(R), aspects, rankings, dates, temporal: { basis: 'travelDate', min_reviews_per_period: minPer, min_mentions_per_period_for_trend: minMentPeriod, n_in_temporal_analysis: withT.length, n_excluded_without_travel_date: noT.length, periods, trends }, attention: { ...attention, reviews: undefined }, consistency\n};\naggregations.meta.metrics_definition = { mentions: 'recensioni in cui l\\'aspetto riceve un giudizio (max 1 per recensione)', mention_rate_pct: 'menzioni / recensioni classificate: misura la salienza, NON la soddisfazione', positive_pct_negative_pct_neutral_pct: 'quota dei giudizi sull\\'aspetto, calcolata sulle menzioni di quell\\'aspetto', net_sentiment: '(positivi - negativi) / menzioni x 100, intervallo -100..+100', wilson_lb: 'limite inferiore di Wilson al 95% della quota positiva/negativa: penalizza gli aspetti con poche menzioni' };\n\n// --- template campione di validazione (senza output del modello, per annotazione cieca)\nconst q = s => '\"' + String(s).replace(/\"/g, '\"\"') + '\"';\nconst vRows = qcn.validationIds.map(id => revById.get(id)).filter(Boolean);\nconst template = '﻿' + ['review_id,title,text,human_overall_sentiment,human_aspects,human_needs_attention,human_attention_note', ...vRows.map(r => [q(r.review_id), q(r.title), q(r.text), '', '', '', ''].join(','))].join('\\r\\n');\nreturn [{ json: { aggregations, attention_reviews: attention.reviews, template, n_validation: vRows.length } }];\n"
+      },
+      "id": "787aab8b-334f-5b70-af97-8ef003b088e0",
+      "name": "Aggregate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json; const cfg = $('Parse CSV & quality checks').first().json.config;\nconst outDir = cfg.outputDir.replace(/\\/+$/, ''); const prefix = cfg.runLabel;\nconst mk = async (name, str, mime = 'application/json') => ({ json: { path: `${outDir}/${prefix}_${name}` }, binary: { data: await this.helpers.prepareBinaryData(Buffer.from(str, 'utf8'), `${prefix}_${name}`, mime) } });\nreturn [\n  await mk('aggregations.json', JSON.stringify(d.aggregations, null, 2)),\n  await mk('attention_reviews.json', JSON.stringify(d.attention_reviews, null, 2)),\n  await mk('validation_sample_template.csv', d.template, 'text/csv')\n];\n"
+      },
+      "id": "62a5fb89-a82e-5918-84b2-5bbfc000d2bd",
+      "name": "Files - aggregation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $json.path }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "282591dc-beb0-5c00-95f8-9824e1f924c3",
+      "name": "Write aggregation",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        3080,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// STAGE 6a - Digest: fatti dall'aggregazione + candidati-citazione estratti VERBATIM dalle recensioni\nconst agg = $input.first().json.aggregations; const qcn = $('Parse CSV & quality checks').first().json; const cfg = qcn.config;\nconst res = $('Validate & normalize outputs').first().json.results;\nconst revById = new Map(qcn.reviews.map(r => [r.review_id, r]));\nfunction fmix(h) { h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; return h >>> 0; }\nfunction hash(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return fmix(h); }\nconst A = Object.fromEntries(agg.aspects.map(a => [a.aspect, a]));\nconst slim = n => { const a = A[n]; return { aspect: n, label_it: a.label_it, mentions: a.mentions, mention_rate_pct: a.mention_rate_pct, positive: a.positive, negative: a.negative, neutral: a.neutral, positive_pct: a.positive_pct, negative_pct: a.negative_pct, net_sentiment: a.net_sentiment }; };\nconst top = agg.rankings;\nconst trend = agg.temporal.trends.filter(t => t.direction !== 'dati insufficienti' || top.most_mentioned.includes(t.aspect)).slice(0, 14).map(t => ({ aspect: t.aspect, label_it: t.label_it, direction: t.direction, delta_net_sentiment_points: t.delta_net_sentiment_points, from_period: t.first_reliable_period, to_period: t.last_reliable_period, series: t.series.map(s => ({ period: s.period, mentions: s.mentions, net_sentiment: s.net_sentiment, reliable: s.reliable })) }));\nconst facts = {\n  perimetro: { recensioni_classificate: agg.meta.n_reviews_classified, recensioni_non_classificate: agg.meta.n_reviews_failed, con_travelDate: agg.temporal.n_in_temporal_analysis, senza_travelDate_escluse_da_analisi_temporale: agg.temporal.n_excluded_without_travel_date, periodi: agg.temporal.periods.map(p => ({ periodo: p.label, recensioni: p.n_reviews, rating_medio: p.avg_rating, sentiment_positive_pct: p.overall_sentiment.pct.positive, negative_pct: p.overall_sentiment.pct.negative, mixed_pct: p.overall_sentiment.pct.mixed, neutral_pct: p.overall_sentiment.pct.neutral, segnalazioni: p.attention_flagged })), ritardo_mediano_mesi_soggiorno_recensione: agg.dates.lag_between_travel_and_publication_months.median },\n  sentiment_complessivo: agg.overall_sentiment,\n  aspetti_piu_apprezzati: top.most_appreciated.map(slim), aspetti_piu_criticati: top.most_criticized.map(slim), aspetti_piu_menzionati: top.most_mentioned.map(slim),\n  evoluzione: trend,\n  segnalazioni: { totale: agg.attention.count, pct: agg.attention.pct_of_reviews, per_categoria: agg.attention.by_category, per_periodo: agg.attention.by_period }\n};\nconst attList = $('Aggregate').first().json.attention_reviews.slice(0, 10).map(x => ({ review_id: x.review_id, travel_date: x.travel_date, category: x.category, reason: x.reason }));\nfacts.segnalazioni_piu_recenti = attList;\n\n// --- candidati citazione: frasi originali (verbatim) di recensioni che hanno dato quel giudizio sull'aspetto\nfunction sentences(text) { const parts = text.split(/(?<=[.!?])\\s+/).map(s => s.trim()); return parts.filter(s => s.length >= 40 && s.length <= 280); }\nconst candidates = []; let n = 0;\nfunction addFor(aspect, sentiment, section) {\n  const pool = res.filter(r => r.aspects.some(a => a.aspect === aspect && a.sentiment === sentiment)).sort((a, b) => a.aspects.length - b.aspects.length || hash('q' + cfg.seed + a.review_id) - hash('q' + cfg.seed + b.review_id));\n  let c = 0;\n  for (const r of pool) {\n    const rev = revById.get(r.review_id); if (!rev.text) continue;\n    const ss = rev.text.length <= 280 ? [rev.text] : sentences(rev.text).slice(0, 2);\n    for (const s of ss) { if (c >= 6) break; n++; candidates.push({ id: 'C' + n, section, aspect, sentiment, review_id: r.review_id, language: r.language, travel_date: rev.travel_year ? `${rev.travel_year}${rev.travel_month ? '-' + String(rev.travel_month).padStart(2, '0') : ''}` : null, text: s }); c++; }\n    if (c >= 6) break;\n  }\n}\ntop.most_appreciated.slice(0, 3).forEach(a => addFor(a, 'positive', 'appreciated'));\ntop.most_criticized.slice(0, 3).forEach(a => addFor(a, 'negative', 'criticized'));\nconst attSet = new Set(attList.map(x => x.review_id));\nfor (const x of attList.slice(0, 4)) { const rev = revById.get(x.review_id); const ss = rev.text.length <= 280 ? [rev.text] : sentences(rev.text).slice(0, 1); ss.forEach(s => { n++; candidates.push({ id: 'C' + n, section: 'attention', aspect: null, sentiment: null, review_id: x.review_id, language: (res.find(r => r.review_id === x.review_id) || {}).language, travel_date: x.travel_date, text: s }); }); }\n\nconst SYS = `Sei l'analista che scrive il digest per la direzione di un hotel di lusso. Scrivi in ITALIANO, in modo chiaro per un pubblico non tecnico, senza gergo statistico.\nREGOLE VINCOLANTI:\n- Usa SOLO i dati forniti in FATTI. Ogni numero citato deve comparire nei FATTI (puoi riportare percentuali e conteggi esattamente come forniti, non calcolarne di nuovi). Non inventare cause, giudizi, episodi o confronti non supportati.\n- Distingui sempre la frequenza delle menzioni dalla soddisfazione: un aspetto molto citato non è per forza apprezzato.\n- Per l'evoluzione nel tempo commenta solo gli aspetti con dati affidabili (reliable=true), usando i periodi indicati; segnala la cautela quando i dati sono scarsi.\n- Le segnalazioni sono problemi potenzialmente gestibili dall'hotel; non trattarle come giudizio complessivo.\n- Citazioni: scegli dai CANDIDATI soltanto gli id che supportano davvero ciò che affermi (max 3 per 'appreciated', 3 per 'criticized', 2 per 'attention'). Non riscrivere le citazioni: verranno inserite dal sistema. Per ogni citazione scrivi un breve commento in italiano (max 20 parole) senza numeri.\n- Testi brevi: summary 3-5 frasi; ogni sezione 3-6 frasi.\n- Non scrivere elenchi di dati tabellari: le tabelle sono aggiunte dal sistema.`;\nconst schema = { type: 'object', additionalProperties: false, required: ['titolo', 'sintesi', 'apprezzati', 'criticati', 'evoluzione', 'segnalazioni', 'cautele', 'citazioni'], properties: { titolo: { type: 'string' }, sintesi: { type: 'string' }, apprezzati: { type: 'string' }, criticati: { type: 'string' }, evoluzione: { type: 'string' }, segnalazioni: { type: 'string' }, cautele: { type: 'string' }, citazioni: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'commento'], properties: { id: { type: 'string' }, commento: { type: 'string' } } } } } };\nconst body = { model: cfg.modelStrong, messages: [{ role: 'system', content: SYS }, { role: 'user', content: 'FATTI (JSON):\\n' + JSON.stringify(facts) + '\\n\\nCANDIDATI CITAZIONE (JSON):\\n' + JSON.stringify(candidates.map(c => ({ id: c.id, section: c.section, aspect: c.aspect, sentiment: c.sentiment, language: c.language, text: c.text }))) }], response_format: { type: 'json_schema', json_schema: { name: 'digest', strict: true, schema } } };\nif (Number(cfg.temperature) >= 0) body.temperature = Number(cfg.temperature);\nif (Number(cfg.openaiSeed) > 0) body.seed = Number(cfg.openaiSeed);\nreturn [{ json: { body, facts, candidates } }];\n"
+      },
+      "id": "4b72b8a7-c811-5ebe-9960-fa4f8d5395d2",
+      "name": "Prepare digest request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "e5e8f52c-ac9d-5727-940a-476a441daae3",
+      "name": "OpenAI - Digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3080,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 4000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// STAGE 6b - Assembla il digest: narrativa LLM + tabelle deterministiche + citazioni verbatim + controlli\nconst prep = $('Prepare digest request').first().json; const agg = $('Aggregate').first().json.aggregations;\nconst cfg = $('Parse CSV & quality checks').first().json.config; const revById = new Map($('Parse CSV & quality checks').first().json.reviews.map(r => [r.review_id, r]));\nconst resp = $input.first().json;\nif (resp.error) throw new Error('Generazione digest fallita: ' + JSON.stringify(resp.error).slice(0, 300));\nconst dg = JSON.parse(resp.choices[0].message.content);\nconst cand = new Map(prep.candidates.map(c => [c.id, c]));\nconst norm = s => s.replace(/\\s+/g, ' ').trim();\n\n// --- citazioni: solo id validi, testo copiato dai candidati e verificato contro la recensione originale\nconst quotes = []; const seenIds = new Set(); const quoteIssues = [];\nfor (const q of dg.citazioni) {\n  const c = cand.get(q.id); if (!c) { quoteIssues.push('id citazione inesistente scartato: ' + q.id); continue; }\n  if (seenIds.has(q.id)) continue; seenIds.add(q.id);\n  const original = norm(revById.get(c.review_id).text);\n  if (!original.includes(norm(c.text))) { quoteIssues.push('citazione non verbatim scartata: ' + q.id); continue; }\n  quotes.push({ ...c, comment: q.commento });\n}\n// --- verifica numeri nella narrativa: ogni numero deve comparire nei fatti\nconst allowed = new Set();\nconst addNum = x => { const f = Number(String(x).replace(',', '.')); if (!isNaN(f)) { allowed.add(f); allowed.add(Math.round(f)); allowed.add(Math.round(f * 10) / 10); } };\n(function walk(o) { if (o === null || o === undefined) return; if (typeof o === 'number') addNum(o); else if (typeof o === 'string') (o.match(/\\d+(?:[.,]\\d+)?/g) || []).forEach(addNum); else if (Array.isArray(o)) o.forEach(walk); else if (typeof o === 'object') Object.values(o).forEach(walk); })(prep.facts);\nconst narrative = ['titolo', 'sintesi', 'apprezzati', 'criticati', 'evoluzione', 'segnalazioni', 'cautele'].map(k => dg[k]).join('\\n');\nconst numbersUsed = (narrative.match(/\\d+(?:[.,]\\d+)?/g) || []);\nconst unverified = [...new Set(numbersUsed.filter(t => !allowed.has(Number(t.replace(',', '.')))))];\n\n// --- tabelle deterministiche\nconst A = Object.fromEntries(agg.aspects.map(a => [a.aspect, a]));\nconst row = n => `| ${A[n].label_it} | ${A[n].mentions} | ${A[n].mention_rate_pct}% | ${A[n].positive} (${A[n].positive_pct}%) | ${A[n].negative} (${A[n].negative_pct}%) | ${A[n].net_sentiment} |`;\nconst head = '| Aspetto | Menzioni | % recensioni | Positivi | Negativi | Saldo (−100/+100) |\\n|---|---|---|---|---|---|';\nconst tr = agg.temporal.trends.filter(t => t.direction !== 'dati insufficienti' && agg.rankings.most_mentioned.concat(agg.rankings.most_appreciated, agg.rankings.most_criticized).includes(t.aspect));\nconst periodLabels = agg.temporal.periods.map(p => p.label);\nconst trendTable = tr.length ? `| Aspetto | ${periodLabels.join(' | ')} | Tendenza |\\n|---|${periodLabels.map(() => '---').join('|')}|---|\\n` + tr.map(t => `| ${t.label_it} | ${t.series.map(s => s.reliable ? s.net_sentiment : 'n/d').join(' | ')} | ${t.direction} |`).join('\\n') : '_Dati per periodo insufficienti per mostrare tendenze affidabili._';\nconst periodTable = `| Periodo (anno del soggiorno) | Recensioni | Rating medio | % positive | % negative | Segnalazioni |\\n|---|---|---|---|---|---|\\n` + agg.temporal.periods.map(p => `| ${p.label} | ${p.n_reviews} | ${p.avg_rating ?? 'n/d'} | ${p.overall_sentiment.pct.positive} | ${p.overall_sentiment.pct.negative} | ${p.attention_flagged} |`).join('\\n');\nconst qBlock = (sec) => quotes.filter(q => q.section === sec).map(q => `> «${q.text}»\\n> — recensione ${q.review_id}${q.travel_date ? ', soggiorno ' + q.travel_date : ''}, lingua originale: ${q.language || 'n/d'}${q.aspect ? ', aspetto: ' + A[q.aspect].label_it : ''}. _${q.comment}_`).join('\\n\\n');\nconst att = $('Aggregate').first().json.attention_reviews;\nconst attLines = att.slice(0, 10).map(x => `- **${x.review_id}** (soggiorno ${x.travel_date || 'n/d'}${x.category ? ', ' + x.category : ''}): ${x.reason}`).join('\\n');\nconst md = [`# ${dg.titolo}`, '',\n  `_Periodo di riferimento: soggiorni per anno (travelDate). Recensioni analizzate: ${agg.meta.n_reviews_classified}; con data di soggiorno: ${agg.temporal.n_in_temporal_analysis}; senza data di soggiorno (escluse dall'analisi temporale): ${agg.temporal.n_excluded_without_travel_date}. Generato automaticamente._`, '',\n  '## Sintesi', dg.sintesi, '',\n  '## Cosa apprezzano gli ospiti', dg.apprezzati, '', head, ...agg.rankings.most_appreciated.map(row), '', qBlock('appreciated'), '',\n  '## Cosa criticano gli ospiti', dg.criticati, '', head, ...agg.rankings.most_criticized.map(row), '', qBlock('criticized'), '',\n  '## Evoluzione nel tempo', dg.evoluzione, '', periodTable, '', 'Saldo di sentiment per aspetto e periodo (n/d = meno di ' + agg.temporal.min_mentions_per_period_for_trend + ' menzioni nel periodo):', '', trendTable, '',\n  '## Recensioni che richiedono attenzione', dg.segnalazioni, '', `Totale segnalate: ${agg.attention.count} (${agg.attention.pct_of_reviews}% delle recensioni). Le più recenti:`, '', attLines, '', 'L\\'elenco completo è in `attention_reviews.json`.', '', qBlock('attention'), '',\n  '## Note e cautele', dg.cautele, '', 'Le menzioni misurano quanto se ne parla, non quanto piace: la soddisfazione è data dalle quote di giudizi positivi e negativi.',\n  ...(unverified.length || quoteIssues.length ? ['', '> ⚠ Controllo automatico: ' + (unverified.length ? `numeri nel testo non trovati nelle aggregazioni: ${unverified.join(', ')}. ` : '') + (quoteIssues.length ? quoteIssues.join('; ') : '') + ' Verificare prima della diffusione.'] : [])\n].join('\\n');\nconst check = { numbers_in_narrative: numbersUsed.length, numbers_not_found_in_aggregations: unverified, quotes_used: quotes.length, quotes_verbatim_verified: quotes.length, quote_issues: quoteIssues, ok: !unverified.length && !quoteIssues.length };\nconst outDir = cfg.outputDir.replace(/\\/+$/, ''); const prefix = cfg.runLabel;\nconst mk = async (name, str, mime) => ({ json: { path: `${outDir}/${prefix}_${name}`, digest_check: check }, binary: { data: await this.helpers.prepareBinaryData(Buffer.from(str, 'utf8'), `${prefix}_${name}`, mime) } });\nreturn [await mk('digest.md', md, 'text/markdown'), await mk('digest.json', JSON.stringify({ digest: dg, quotes, check }, null, 2), 'application/json')];\n"
+      },
+      "id": "0ccc07f8-c21a-56f4-9184-9007a0ed2292",
+      "name": "Build digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $json.path }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "9bfa60f4-2b8c-51eb-9996-d17ef7fef141",
+      "name": "Write digest",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        3520,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Input e qualità dati\nLettura CSV, controlli (colonne, duplicati, date, rumore), limitatore `maxRecords` (0 = tutte) e campioni deterministici.",
+        "height": 230,
+        "width": 700,
+        "color": 4
+      },
+      "id": "261b7f4a-7e86-5e6a-b248-2955021391d5",
+      "name": "Nota 1. Input e qualità dati",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        200,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Discovery e tassonomia\nGli aspetti emergono da un campione (lotti) e vengono consolidati in una tassonomia condivisa. Nessun rating in input.",
+        "height": 280,
+        "width": 960,
+        "color": 5
+      },
+      "id": "852a707d-80ec-512b-82bf-d5936c759e25",
+      "name": "Nota 2. Discovery e tassonomia",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        860,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Classificazione (una chiamata per recensione)\nSentiment complessivo e per aspetto, lingua, segnalazioni: solo dal testo. Enum degli aspetti = tassonomia.",
+        "height": 280,
+        "width": 480,
+        "color": 6
+      },
+      "id": "6a1c288c-7f13-5d7d-b572-bfbce6c878f3",
+      "name": "Nota 3. Classificazione (una chiamata per recensione)",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1960,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 4. Validazione/normalizzazione e 5. Aggregazione\nControlli di schema, dedup, completezza. Poi metriche per aspetto e per periodo (travelDate).",
+        "height": 280,
+        "width": 520,
+        "color": 3
+      },
+      "id": "a969a1b9-76fe-5a4f-823e-fe201cd91d70",
+      "name": "Nota 4. Validazione/normalizzazione e 5. Aggregazione",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 6. Digest in italiano\nNarrativa LLM + tabelle deterministiche + citazioni verbatim verificate.",
+        "height": 280,
+        "width": 800,
+        "color": 2
+      },
+      "id": "2a6c4077-fec9-55a6-8903-3d4d7c9045cb",
+      "name": "Nota 6. Digest in italiano",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2840,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "content": "# Review Analytics - workflow principale\n1) Collega la credenziale OpenAI ai 4 nodi 'OpenAI - ...'.\n2) Primo giro: maxRecords=120 (solo collaudo).\n3) Elaborazione definitiva: maxRecords=0 (tutte le recensioni).\nVedi README per Docker e file di output.",
+        "height": 170,
+        "width": 460,
+        "color": 7
+      },
+      "id": "7bd6f5ba-0a5c-56ed-a646-c4324c71bacd",
+      "name": "Nota Review Analytics - workflow principale",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        20
+      ]
+    }
+  ],
+  "connections": {
+    "Avvio manuale": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Read CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CSV": {
+      "main": [
+        [
+          {
+            "node": "Parse CSV & quality checks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse CSV & quality checks": {
+      "main": [
+        [
+          {
+            "node": "Files - data quality",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Prepare discovery requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Files - data quality": {
+      "main": [
+        [
+          {
+            "node": "Write data quality",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare discovery requests": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Discovery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Discovery": {
+      "main": [
+        [
+          {
+            "node": "Parse discovery & build consolidation request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse discovery & build consolidation request": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Consolidate taxonomy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Consolidate taxonomy": {
+      "main": [
+        [
+          {
+            "node": "Build taxonomy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build taxonomy": {
+      "main": [
+        [
+          {
+            "node": "Files - taxonomy",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Prepare classification requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Files - taxonomy": {
+      "main": [
+        [
+          {
+            "node": "Write taxonomy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare classification requests": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Classify review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Classify review": {
+      "main": [
+        [
+          {
+            "node": "Validate & normalize outputs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & normalize outputs": {
+      "main": [
+        [
+          {
+            "node": "Files - results",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Files - results": {
+      "main": [
+        [
+          {
+            "node": "Write results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Files - aggregation",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Prepare digest request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Files - aggregation": {
+      "main": [
+        [
+          {
+            "node": "Write aggregation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare digest request": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Digest": {
+      "main": [
+        [
+          {
+            "node": "Build digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build digest": {
+      "main": [
+        [
+          {
+            "node": "Write digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

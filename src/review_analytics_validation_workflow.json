@@ -1,0 +1,202 @@
+{
+  "name": "Review Analytics - Validazione su campione",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "d5e372e3-ab0a-5ff1-bba7-ac4c69027197",
+      "name": "Avvio manuale",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "3506399b-447c-57db-8921-a2d82b9e5cba",
+              "name": "annotationsCsv",
+              "value": "/files/validation/validation_annotations.csv",
+              "type": "string"
+            },
+            {
+              "id": "c40c1eda-b70f-53e3-ac5d-9959cceb3353",
+              "name": "resultsJson",
+              "value": "/files/output/full_results.json",
+              "type": "string"
+            },
+            {
+              "id": "d443d554-c51f-502f-8236-6aa0a5270aff",
+              "name": "taxonomyJson",
+              "value": "/files/output/full_taxonomy.json",
+              "type": "string"
+            },
+            {
+              "id": "63a257eb-8678-5ac2-a463-345c331f8192",
+              "name": "sampleIdsJson",
+              "value": "/files/output/full_sample_ids.json",
+              "type": "string"
+            },
+            {
+              "id": "d4426834-d870-5a5d-9d0b-657759c3d9ed",
+              "name": "outputDir",
+              "value": "/files/output",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1c9a6814-fd9f-55bd-ae30-a294d4aad7b9",
+      "name": "Validation config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $('Validation config').first().json;\nreturn [c.annotationsCsv, c.resultsJson, c.taxonomyJson, c.sampleIdsJson].map(p => ({ json: { path: p } }));\n"
+      },
+      "id": "b451908f-10e0-5a85-b29b-fd86d497d101",
+      "name": "Build file list",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "fileSelector": "={{ $json.path }}",
+        "options": {
+          "dataPropertyName": "data"
+        }
+      },
+      "id": "76718197-60d6-5f1d-9d98-7594c8ed813c",
+      "name": "Read files",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        660,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Confronto annotazione manuale vs classificazione OpenAI sul campione di validazione\nconst items = $input.all();\nconst bufs = []; for (let i = 0; i < items.length; i++) bufs.push((await this.helpers.getBinaryDataBuffer(i, 'data')).toString('utf8').replace(/^﻿/, ''));\nconst [csvTxt, resTxt, taxTxt, idsTxt] = bufs;\nconst results = JSON.parse(resTxt); const tax = JSON.parse(taxTxt); const ids = JSON.parse(idsTxt);\nconst cfg = $('Validation config').first().json;\nfunction parseCSV(text) {\n  const head = text.split(/\\r?\\n/)[0]; const cnt = { ',': 0, ';': 0, '\\t': 0 }; let qq = false; for (const ch of head) { if (ch === '\"') qq = !qq; else if (!qq && cnt[ch] !== undefined) cnt[ch]++; }\n  const d = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0][0];\n  const rows = []; let row = [], f = '', q = false;\n  for (let i = 0; i < text.length; i++) { const ch = text[i];\n    if (q) { if (ch === '\"') { if (text[i + 1] === '\"') { f += '\"'; i++; } else q = false; } else f += ch; }\n    else if (ch === '\"') q = true; else if (ch === d) { row.push(f); f = ''; }\n    else if (ch === '\\n' || ch === '\\r') { if (ch === '\\r' && text[i + 1] === '\\n') i++; row.push(f); f = ''; rows.push(row); row = []; } else f += ch; }\n  if (f !== '' || row.length) { row.push(f); rows.push(row); }\n  return rows.filter(r => r.some(x => x.trim() !== ''));\n}\nconst t = parseCSV(csvTxt); const h = t[0].map(x => x.trim().toLowerCase());\nconst col = n => { const i = h.indexOf(n); if (i < 0) throw new Error('Colonna mancante nel file di annotazione: ' + n); return i; };\nconst iId = col('review_id'), iO = col('human_overall_sentiment'), iA = col('human_aspects'), iN = col('human_needs_attention'), iNote = h.indexOf('human_attention_note');\nconst OV = ['positive', 'negative', 'mixed', 'neutral'], AS = ['positive', 'negative', 'neutral'];\nconst aspectSet = new Set(tax.aspects.map(a => a.name));\nconst resById = new Map(results.map(r => [r.review_id, r]));\nconst issues = []; const ann = [];\nfor (const r of t.slice(1)) {\n  const id = (r[iId] || '').trim(); const o = (r[iO] || '').trim().toLowerCase();\n  if (!o) { issues.push({ review_id: id, problem: 'riga non annotata (human_overall_sentiment vuoto): esclusa' }); continue; }\n  if (!OV.includes(o)) { issues.push({ review_id: id, problem: 'human_overall_sentiment non valido: ' + o }); continue; }\n  const asp = new Map();\n  for (const part of (r[iA] || '').split(/[;|]/).map(x => x.trim()).filter(Boolean)) {\n    const [a, s] = part.split(':').map(x => (x || '').trim().toLowerCase());\n    if (!aspectSet.has(a) || !AS.includes(s)) { issues.push({ review_id: id, problem: 'voce human_aspects non valida: ' + part }); continue; }\n    asp.set(a, s);\n  }\n  const na = /^(y|yes|si|sì|true|1|x)$/i.test((r[iN] || '').trim());\n  ann.push({ id, overall: o, aspects: asp, attention: na, note: iNote >= 0 ? (r[iNote] || '').trim() : '' });\n}\nconst discSet = new Set(ids.discovery_ids || []);\nconst overlap = ann.filter(a => discSet.has(a.id)).map(a => a.id);\nconst missingInResults = ann.filter(a => !resById.has(a.id)).map(a => a.id);\nconst A = ann.filter(a => resById.has(a.id));\nconst n = A.length; const r3 = x => Math.round(x * 1000) / 1000;\nfunction wilsonCI(k, n) { if (!n) return [null, null]; const z = 1.96, p = k / n, d = 1 + z * z / n, c = p + z * z / (2 * n), m = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)); return [r3((c - m) / d), r3((c + m) / d)]; }\nfunction prf(tp, fp, fn) { const p = tp + fp ? tp / (tp + fp) : null, r = tp + fn ? tp / (tp + fn) : null; return { tp, fp, fn, precision: p === null ? null : r3(p), recall: r === null ? null : r3(r), f1: p && r ? r3(2 * p * r / (p + r)) : (p === null || r === null ? null : 0) }; }\nfunction kappa(cm, labels) { const N = labels.reduce((s, a) => s + labels.reduce((t2, b) => t2 + cm[a][b], 0), 0); if (!N) return null; const po = labels.reduce((s, a) => s + cm[a][a], 0) / N; const pe = labels.reduce((s, a) => s + (labels.reduce((t2, b) => t2 + cm[a][b], 0) / N) * (labels.reduce((t2, b) => t2 + cm[b][a], 0) / N), 0); return pe === 1 ? null : r3((po - pe) / (1 - pe)); }\n\n// --- sentiment complessivo (righe = umano, colonne = modello)\nconst cm = Object.fromEntries(OV.map(a => [a, Object.fromEntries(OV.map(b => [b, 0]))])); const ovErr = [];\nA.forEach(a => { const m = resById.get(a.id).overall_sentiment; cm[a.overall][m]++; if (m !== a.overall) ovErr.push({ review_id: a.id, human: a.overall, model: m }); });\nconst ovAcc = A.filter(a => resById.get(a.id).overall_sentiment === a.overall).length;\nconst ovClass = Object.fromEntries(OV.map(c => [c, prf(cm[c][c], OV.reduce((s, o) => s + (o === c ? 0 : cm[o][c]), 0), OV.reduce((s, o) => s + (o === c ? 0 : cm[c][o]), 0))]));\nconst f1s = Object.values(ovClass).map(x => x.f1).filter(x => x !== null);\nconst overall = { n, accuracy: n ? r3(ovAcc / n) : null, accuracy_ci95: wilsonCI(ovAcc, n), macro_f1: f1s.length ? r3(f1s.reduce((a, b) => a + b, 0) / f1s.length) : null, cohen_kappa: kappa(cm, OV), per_class: ovClass, confusion_matrix_rows_human_cols_model: cm, errors: ovErr };\n\n// --- aspetti\nconst perAsp = Object.fromEntries([...aspectSet].map(a => [a, { tp: 0, fp: 0, fn: 0 }])); const aspErr = [];\nconst scm = Object.fromEntries(AS.map(a => [a, Object.fromEntries(AS.map(b => [b, 0]))])); let sentOk = 0, sentN = 0; const sentErr = [];\nA.forEach(a => {\n  const m = new Map(resById.get(a.id).aspects.map(x => [x.aspect, x.sentiment]));\n  for (const k of aspectSet) {\n    const h1 = a.aspects.has(k), m1 = m.has(k);\n    if (h1 && m1) { perAsp[k].tp++; sentN++; scm[a.aspects.get(k)][m.get(k)]++; if (a.aspects.get(k) === m.get(k)) sentOk++; else sentErr.push({ review_id: a.id, aspect: k, human: a.aspects.get(k), model: m.get(k) }); }\n    else if (m1) { perAsp[k].fp++; aspErr.push({ review_id: a.id, type: 'aspetto extra del modello', aspect: k, model: m.get(k) }); }\n    else if (h1) { perAsp[k].fn++; aspErr.push({ review_id: a.id, type: 'aspetto mancante nel modello', aspect: k, human: a.aspects.get(k) }); }\n  }\n});\nconst tot = Object.values(perAsp).reduce((s, x) => ({ tp: s.tp + x.tp, fp: s.fp + x.fp, fn: s.fn + x.fn }), { tp: 0, fp: 0, fn: 0 });\nconst perAspOut = Object.fromEntries(Object.entries(perAsp).map(([k, x]) => [k, prf(x.tp, x.fp, x.fn)]));\nconst f1a = Object.values(perAspOut).filter(x => x.tp + x.fn > 0).map(x => x.f1).filter(x => x !== null);\nconst aspects = { micro: prf(tot.tp, tot.fp, tot.fn), macro_f1_over_aspects_present_in_annotation: f1a.length ? r3(f1a.reduce((a, b) => a + b, 0) / f1a.length) : null, per_aspect: perAspOut,\n  sentiment_on_matched_aspects: { n: sentN, accuracy: sentN ? r3(sentOk / sentN) : null, accuracy_ci95: wilsonCI(sentOk, sentN), cohen_kappa: kappa(scm, AS), confusion_matrix_rows_human_cols_model: scm, errors: sentErr }, errors: aspErr };\n\n// --- segnalazioni\nlet tp = 0, fp = 0, fn = 0, tn = 0; const fpL = [], fnL = [];\nA.forEach(a => { const m = resById.get(a.id); if (a.attention && m.needs_attention) tp++; else if (!a.attention && m.needs_attention) { fp++; fpL.push({ review_id: a.id, model_reason: m.attention_reason }); } else if (a.attention && !m.needs_attention) { fn++; fnL.push({ review_id: a.id, human_note: a.note }); } else tn++; });\nconst attention = { n, ...prf(tp, fp, fn), true_negatives: tn, accuracy: n ? r3((tp + tn) / n) : null, human_positive: tp + fn, model_positive: tp + fp, false_positives: fpL, false_negatives: fnL,\n  caveat: (tp + fn) < 10 ? 'Poche segnalazioni positive nel campione: precisione e richiamo sono poco stabili.' : null };\n\nconst report = { generated_at: new Date().toISOString(), run_label: ids.run_label, sample: { annotated_rows_used: n, annotation_issues: issues, overlap_with_discovery_sample: overlap, annotated_ids_missing_in_results: missingInResults, independence_ok: overlap.length === 0 },\n  overall_sentiment: overall, aspects, attention,\n  limits: ['Un solo annotatore: nessuna misura di accordo tra annotatori umani.', 'Campione di dimensione limitata: vedere gli intervalli di confidenza (Wilson 95%).', 'La tassonomia è stata costruita sul campione di discovery, disgiunto da questo.', \"Le etichette 'mixed' e 'neutral' e le soglie delle segnalazioni sono soggettive.\"] };\nconst pc = x => x === null || x === undefined ? 'n/d' : (Math.round(x * 1000) / 10) + '%';\nconst md = ['# Report di validazione su campione indipendente', '',\n  `Run: ${report.run_label} · Recensioni annotate e confrontate: ${n} · Indipendenza dal campione di discovery: ${report.sample.independence_ok ? 'verificata (nessuna sovrapposizione)' : 'NON verificata: ' + overlap.length + ' id in comune'}`, '',\n  '## Sentiment complessivo', `- Accordo (accuracy): ${pc(overall.accuracy)} (IC95% ${pc(overall.accuracy_ci95[0])}-${pc(overall.accuracy_ci95[1])}) · Macro-F1: ${overall.macro_f1 ?? 'n/d'} · Kappa di Cohen: ${overall.cohen_kappa ?? 'n/d'}`, '', '| Classe | Precisione | Richiamo | F1 |', '|---|---|---|---|', ...OV.map(c => `| ${c} | ${pc(ovClass[c].precision)} | ${pc(ovClass[c].recall)} | ${ovClass[c].f1 ?? 'n/d'} |`), '',\n  'Matrice di confusione (righe = annotazione umana, colonne = modello):', '', '| umano \\\\ modello | ' + OV.join(' | ') + ' |', '|---|' + OV.map(() => '---').join('|') + '|', ...OV.map(a => `| ${a} | ${OV.map(b => cm[a][b]).join(' | ')} |`), '',\n  '## Aspetti', `- Individuazione degli aspetti (micro): precisione ${pc(aspects.micro.precision)}, richiamo ${pc(aspects.micro.recall)}, F1 ${aspects.micro.f1 ?? 'n/d'}`, `- Sentiment sugli aspetti concordi: accuracy ${pc(aspects.sentiment_on_matched_aspects.accuracy)} su ${sentN} aspetti (IC95% ${pc(aspects.sentiment_on_matched_aspects.accuracy_ci95[0])}-${pc(aspects.sentiment_on_matched_aspects.accuracy_ci95[1])}), kappa ${aspects.sentiment_on_matched_aspects.cohen_kappa ?? 'n/d'}`, '', '| Aspetto | TP | FP | FN | Precisione | Richiamo | F1 |', '|---|---|---|---|---|---|---|', ...Object.entries(perAspOut).filter(([, x]) => x.tp + x.fp + x.fn > 0).map(([k, x]) => `| ${k} | ${x.tp} | ${x.fp} | ${x.fn} | ${pc(x.precision)} | ${pc(x.recall)} | ${x.f1 ?? 'n/d'} |`), '',\n  '## Segnalazioni', `- Positivi umani: ${attention.human_positive} · Positivi modello: ${attention.model_positive} · TP ${tp}, FP ${fp}, FN ${fn}, TN ${tn}`, `- Precisione ${pc(attention.precision)} · Richiamo ${pc(attention.recall)} · F1 ${attention.f1 ?? 'n/d'}`, ...(attention.caveat ? ['- ' + attention.caveat] : []), '',\n  '### Falsi positivi', ...(fpL.length ? fpL.map(x => `- ${x.review_id}: ${x.model_reason}`) : ['- nessuno']), '', '### Falsi negativi', ...(fnL.length ? fnL.map(x => `- ${x.review_id}: ${x.human_note || '(nessuna nota)'}`) : ['- nessuno']), '',\n  '## Errori di classificazione', `- Sentiment complessivo errato: ${ovErr.length} · Aspetti mancanti/extra: ${aspErr.length} · Sentiment di aspetto discordante: ${sentErr.length}`, '- Elenco completo in `validation_report.json`. Analisi qualitativa degli errori: da compilare dopo la lettura dei casi.', '',\n  '## Limiti', ...report.limits.map(x => '- ' + x), ...(issues.length ? ['', '## Problemi nel file di annotazione', ...issues.map(x => `- ${x.review_id}: ${x.problem}`)] : [])].join('\\n');\nconst outDir = cfg.outputDir.replace(/\\/+$/, ''); const prefix = ids.run_label || 'run';\nconst mk = async (name, str, mime) => ({ json: { path: `${outDir}/${prefix}_${name}` }, binary: { data: await this.helpers.prepareBinaryData(Buffer.from(str, 'utf8'), `${prefix}_${name}`, mime) } });\nreturn [await mk('validation_report.json', JSON.stringify(report, null, 2), 'application/json'), await mk('validation_report.md', md, 'text/markdown')];\n"
+      },
+      "id": "44520ffa-0fe4-5875-b5ee-726fe1dd8ae5",
+      "name": "Compute validation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $json.path }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "263139b8-73b1-5db7-897d-5b62fdfac11f",
+      "name": "Write validation report",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "content": "# Validazione su campione indipendente\nPrerequisito: file di annotazione compilato a mano (da *_validation_sample_template.csv) in /files/validation/.\nSe hai eseguito il collaudo con 120 recensioni cambia i percorsi da full_* a test_120_*.",
+        "height": 150,
+        "width": 700,
+        "color": 7
+      },
+      "id": "75933ed4-1284-5e59-9c99-c41be6739d27",
+      "name": "Nota Validazione su campione indipendente",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Avvio manuale": {
+      "main": [
+        [
+          {
+            "node": "Validation config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validation config": {
+      "main": [
+        [
+          {
+            "node": "Build file list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build file list": {
+      "main": [
+        [
+          {
+            "node": "Read files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read files": {
+      "main": [
+        [
+          {
+            "node": "Compute validation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute validation": {
+      "main": [
+        [
+          {
+            "node": "Write validation report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {},
+  "tags": []
+}
