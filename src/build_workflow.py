@@ -1,6 +1,5 @@
 import json, uuid, pathlib
-HERE = pathlib.Path(__file__).resolve().parent
-N = HERE / 'nodes'
+N = pathlib.Path('nodes')
 def code(name, fn, pos):
     return {"parameters": {"jsCode": (N/fn).read_text()}, "id": str(uuid.uuid5(uuid.NAMESPACE_DNS, name)), "name": name, "type": "n8n-nodes-base.code", "typeVersion": 2, "position": pos}
 def http(name, pos, batch=None, retries=True):
@@ -89,7 +88,7 @@ pairs = [("Avvio manuale","Config"),("Config","Read CSV"),("Read CSV","Parse CSV
  ("Aggregate","Prepare digest request"),("Prepare digest request","OpenAI - Digest"),("OpenAI - Digest","Build digest"),("Build digest","Write digest")]
 wf = {"name": "Review Analytics - Hotel (principale)", "nodes": nodes, "connections": conns(pairs), "active": False,
       "settings": {"executionOrder": "v1", "saveDataSuccessExecution": "all", "saveManualExecutions": True}, "pinData": {}, "meta": {"templateCredsSetupCompleted": False}, "tags": []}
-out = HERE
+out = pathlib.Path('/mnt/project-files/n8n-review-analytics'); out.mkdir(exist_ok=True)
 (out/'review_analytics_workflow.json').write_text(json.dumps(wf, ensure_ascii=False, indent=2))
 
 # --- workflow di validazione

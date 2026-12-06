@@ -1,48 +1,68 @@
-# Review Analytics – Luxury Hotel NY
+# Review Analytics – Ritz-Carlton (n8n + Docker + OpenAI)
 
-Workflow **n8n + OpenAI**: trasforma le recensioni pubbliche di un hotel di lusso in informazioni utili alla direzione.
+Contenuto della cartella
 
-## Scopo
-Dato un CSV recensioni multilingua, il sistema individua:
-- cosa gli ospiti **apprezzano** e **criticano**, per aspetto dell'esperienza;
-- l'**evoluzione dei giudizi nel tempo** (per data di soggiorno);
-- le recensioni che richiedono **attenzione** (urgenza, sicurezza, recupero dell'ospite), con motivazione;
-- un **digest in italiano** per un pubblico non tecnico, coerente con i dati aggregati.
+| File | Cosa è |
+|---|---|
+| `review_analytics_workflow.json` | Workflow principale (import in n8n) |
+| `review_analytics_validation_workflow.json` | Workflow di confronto con l'annotazione manuale |
+| `docker-compose.yml` | n8n locale con cartella condivisa `./data` ⇄ `/files` |
+| `REPORT_TECNICO.md` | Architettura, scelte, trade-off, limiti, protocollo di validazione, spunti |
+| `src/` | Codice leggibile dei nodi Code e script che assembla il JSON del workflow |
 
-## Come è nato
-Progetto nato da una specifica funzionale: classificare sentiment e aspetti con OpenAI **solo dal testo** (rating escluso), con aspetti
-**emersi dai dati** e non imposti, tutto in n8n su Docker locale, riproducibile e senza inventare informazioni o citazioni.
+> **Stato**: il workflow NON è stato eseguito (né n8n né OpenAI), come da vincolo. La logica dei nodi Code è stata provata solo con dati sintetici e risposte OpenAI simulate. I risultati completi, la tassonomia definitiva, le aggregazioni, il digest e il report di validazione vengono **generati dal tuo primo run** nella cartella `data/output/`.
 
-## Come si è sviluppato
-1. **EDA e pulizia** non distruttiva del CSV (qualità, lingue, completezza e distanza tra `travelDate` e `publishedDate`), con Python
-2. **Discovery** degli aspetti su un campione → consolidamento in una **tassonomia condivisa**.
-3. **Classificazione** di ogni recensione con la tassonomia fissata, poi **validazione e normalizzazione** del JSON.
-4. **Aggregazione** deterministica (menzioni vs soddisfazione, intervalli di Wilson, anni accorpati a ≥35 recensioni) e **digest** con controllo di numeri e citazioni.
-5. **Validazione** su un campione indipendente annotato a mano (secondo workflow).
-6. **Dashboard** web statica per esplorare i risultati.
+## 1. Avvio
 
-Principio guida: *l'LLM giudica, il codice conta.* I risultati vengono generati al primo run.
+1. Installa Docker Desktop.
+2. In questa cartella: `docker compose up -d`, poi apri http://localhost:5678 e crea l'utente locale.
+3. Copia il dataset in `data/input/ritz_carlton_reviews.csv` (6 colonne: `review_id,title,rating,travelDate,publishedDate,text`; delimitatore `,` `;` o TAB rilevato in automatico).
+4. In n8n: *Workflows → Import from File* e importa i due JSON.
+5. Crea la credenziale **OpenAI** (*Credentials → New → OpenAI API*, con la tua API key) e selezionala nei 4 nodi HTTP: `OpenAI - Discovery`, `OpenAI - Consolidate taxonomy`, `OpenAI - Classify review`, `OpenAI - Digest`. (La chiave resta nelle credenziali di n8n, non nel workflow.)
 
-## Struttura
-```
-├── README.md
-├── .gitignore
-└── src/
-    ├── review_analytics_workflow.json              # workflow principale (import in n8n)
-    ├── review_analytics_validation_workflow.json   # confronto con annotazione manuale
-    ├── build_workflow.py + nodes/                  # sorgenti leggibili dei nodi Code
-    ├── docker-compose.yml                          # n8n locale (./data ⇄ /files)
-    ├── eda/                                        # analisi e pulizia del CSV (Python)
-    ├── dashboard/                                  # webapp statica (python3 serve.py)
-    ├── docs/REPORT_TECNICO.md                      # architettura, scelte, limiti, validazione
-    └── data/{input,output,validation}/             # vuote: dati e output non versionati
-```
+## 2. Configurazione (nodo `Config`)
 
-## Avvio rapido
-1. Copia il dataset in `src/data/input/ritz_carlton_reviews.csv` (non incluso nel repository).
-2. `cd src && docker compose up -d`, apri http://localhost:5678.
-3. In n8n importa i due JSON e crea la credenziale **OpenAI**, assegnandola ai 4 nodi `OpenAI - …`.
-4. Nodo `Config`: `maxRecords=120` per il collaudo, `0` per tutte le recensioni. Esegui.
-5. Risultati in `src/data/output/`; dashboard: `python3 src/dashboard/serve.py`.
+| Parametro | Default | Note |
+|---|---|---|
+| `csvPath` | `/files/input/ritz_carlton_reviews.csv` | percorso **nel container** |
+| `outputDir` | `/files/output` | |
+| `maxRecords` | **120** | limitatore: 120 = collaudo; **0 = tutte le recensioni** |
+| `seed` | `review-analytics-v1` | rende riproducibili limitatore e campioni |
+| `discoverySampleSize` / `validationSampleSize` | 150 / 100 | (ridotti automaticamente al 50% / 25% se `maxRecords` è piccolo) |
+| `discoveryBatchSize` | 25 | recensioni per chiamata di discovery |
+| `textMaxChars` | 4000 | troncamento del testo inviato al modello (registrato nel QA) |
+| `model` / `modelStrong` | `gpt-4.1-mini` / `gpt-4.1` | classificazione e discovery / consolidamento tassonomia e digest. Modificabili; se un modello non accetta `temperature`, imposta `temperature` a `-1` |
+| `temperature`, `openaiSeed` | 0, 42 | massima ripetibilità (OpenAI non garantisce determinismo assoluto) |
+| `minReviewsPerPeriod` | 35 | soglia per accorpare anni adiacenti |
+| `minMentionsForRanking` | 20 | soglia per la classifica apprezzati/criticati (ridotta automaticamente su dataset piccoli) |
+| `minMentionsPerPeriod` | 10 | menzioni minime per considerare affidabile un aspetto in un periodo |
 
-Dettagli e parametri: `src/docs/REPORT_TECNICO.md`.
+## 3. Procedura
+
+1. **Collaudo** (`maxRecords=120`): *Execute workflow*. Serve solo a verificare cablaggio, mapping, trasformazioni e output. I file hanno prefisso `test_120_`.
+2. **Elaborazione definitiva**: imposta `maxRecords = 0` ed esegui di nuovo. La discovery viene rifatta sul dataset completo (la tassonomia definitiva è quella del run `full`). File con prefisso `full_`.
+3. **Validazione su campione indipendente**:
+   - apri `full_validation_sample_template.csv` (stesse recensioni di `full_sample_ids.json → validation_ids`, mai usate nella discovery) e `full_annotation_guide.md`;
+   - compila **senza guardare i risultati del modello** `human_overall_sentiment`, `human_aspects` (`staff:positive;room:negative`), `human_needs_attention` (yes/no), `human_attention_note`;
+   - salva come `data/validation/validation_annotations.csv` (CSV UTF-8);
+   - esegui il workflow *Validazione su campione*; produce `full_validation_report.md/.json`.
+
+## 4. File prodotti in `data/output/` (prefisso `test_120_` o `full_`)
+
+| File | Deliverable |
+|---|---|
+| `results.json` | Risultati per tutte le recensioni, schema esatto del punto 4 della specifica |
+| `taxonomy.json` / `taxonomy.md` | Tassonomia definitiva con descrizioni, confini, aspetti scartati; `discovery_proposals.json` = proposte grezze |
+| `aggregations.json` | Metriche per aspetto, classifiche, analisi delle date, periodi e trend, segnalazioni, coerenze |
+| `attention_reviews.json` | Elenco completo delle recensioni segnalate (ordinate dalla più recente) |
+| `digest.md` / `digest.json` | Digest per la direzione in italiano + esito dei controlli (numeri, citazioni) |
+| `data_quality.json` | Controlli preliminari, esclusioni, completezza delle date |
+| `classification_qa.json`, `failed_reviews.json` | Controlli di completezza/validità; eventuali recensioni non classificate |
+| `sample_ids.json`, `validation_sample_template.csv`, `annotation_guide.md` | Materiale per la validazione |
+
+## 5. Note operative
+
+- Una chiamata OpenAI per recensione (~1.900) più poche chiamate di discovery/consolidamento/digest. Il nodo di classificazione ha 5 richieste/secondo e 4 tentativi; eventuali fallimenti finiscono in `failed_reviews.json` e il QA lo segnala: rilancia il workflow.
+- I nodi di scrittura non creano cartelle: `data/input`, `data/output`, `data/validation` esistono già. I file si sovrascrivono a ogni run con lo stesso prefisso.
+- Il workflow è stato progettato per n8n con task runner per i nodi Code (nessun modulo esterno, nessun accesso a `fs`/`crypto`). Se la tua versione di n8n differisce, i parametri di `Read/Write Files from Disk` e `HTTP Request` sono quelli standard (v1 / v4.2).
+- Costo: dipende dai modelli scelti; con i default è dell'ordine di pochi dollari per l'intero dataset (stima da verificare sul tuo account).

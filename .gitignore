@@ -1,8 +1,8 @@
 # Dati e output generati (rigenerabili col workflow)
-src/data/input/*
-src/data/output/*
-src/data/validation/*
-!src/data/*/.gitkeep
+data/input/*
+data/output/*
+data/validation/*
+!data/*/.gitkeep
 # Python / OS / editor
 __pycache__/
 *.pyc

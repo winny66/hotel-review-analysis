@@ -4,7 +4,7 @@ Analisi esplorativa e pulizia **non distruttiva** del CSV grezzo (`ritz_carlton_
 
 ## Uso
 ```bash
-cd src/eda
+cd n8n-review-analytics/eda
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python review_eda.py --input ../data/input/ritz_carlton_reviews.csv --outdir ../data/output/eda
