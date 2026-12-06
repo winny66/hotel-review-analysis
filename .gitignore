@@ -1,5 +1,4 @@
 # Dati e output generati (rigenerabili col workflow)
-data/input/*
 data/output/*
 data/validation/*
 !data/*/.gitkeep
