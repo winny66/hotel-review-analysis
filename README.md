@@ -1,4 +1,4 @@
-# Review Analytics – Ritz-Carlton (n8n + Docker + OpenAI)
+# Review Analytics – Luxury Hotel NY (n8n + Docker + OpenAI)
 
 Contenuto della cartella
 
@@ -10,13 +10,13 @@ Contenuto della cartella
 | `REPORT_TECNICO.md` | Architettura, scelte, trade-off, limiti, protocollo di validazione, spunti |
 | `src/` | Codice leggibile dei nodi Code e script che assembla il JSON del workflow |
 
-> **Stato**: il workflow NON è stato eseguito (né n8n né OpenAI), come da vincolo. La logica dei nodi Code è stata provata solo con dati sintetici e risposte OpenAI simulate. I risultati completi, la tassonomia definitiva, le aggregazioni, il digest e il report di validazione vengono **generati dal tuo primo run** nella cartella `data/output/`.
+> I risultati completi, la tassonomia definitiva, le aggregazioni, il digest e il report di validazione vengono **generati dal tuo primo run** nella cartella `data/output/`.
 
 ## 1. Avvio
 
 1. Installa Docker Desktop.
 2. In questa cartella: `docker compose up -d`, poi apri http://localhost:5678 e crea l'utente locale.
-3. Copia il dataset grezzo in `data/input/ritz_carlton_reviews.csv` ed esegui l'EDA (vedi `eda/README.md`): produce `data/output/eda/ritz_carlton_reviews_clean.csv` (con `review_id`, date normalizzate `YYYY-MM` / `YYYY-MM-DD`, testi puliti) ed `eda_report.json`. **Il workflow n8n legge il CSV pulito**, non quello grezzo.
+3. Il dataset grezzo è già nel repository (`data/input/ritz_carlton_reviews.csv`). Esegui l'EDA (vedi `eda/README.md`): legge il CSV grezzo e produce in `data/output/eda/` il file `ritz_carlton_reviews_clean.csv` (con `review_id`, date normalizzate `YYYY-MM` / `YYYY-MM-DD`, testi puliti) e `eda_report.json`. `data/output/` non è versionata, quindi va generata con questo passo su ogni nuova macchina. **Il workflow n8n legge il CSV pulito**, non quello grezzo.
 4. In n8n: *Workflows → Import from File* e importa i due JSON.
 5. Crea la credenziale **OpenAI** (*Credentials → New → OpenAI API*, con la tua API key) e selezionala nei 4 nodi HTTP: `OpenAI - Discovery`, `OpenAI - Consolidate taxonomy`, `OpenAI - Classify review`, `OpenAI - Digest`. (La chiave resta nelle credenziali di n8n, non nel workflow.)
 
