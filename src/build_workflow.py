@@ -28,7 +28,7 @@ def conns(pairs):
 
 S, T = ("string", "string"), None
 cfg = {
- "csvPath": ("/files/input/ritz_carlton_reviews.csv", "string"),
+ "csvPath": ("/files/output/eda/ritz_carlton_reviews_clean.csv", "string"),
  "outputDir": ("/files/output", "string"),
  "maxRecords": (120, "number"),
  "seed": ("review-analytics-v1", "string"),
@@ -70,7 +70,7 @@ nodes[-5]["position"] = [2860, 480]; nodes[-4]["position"] = [3080, 480]
 nodes[ [n["name"] for n in nodes].index("Write aggregation") ]["position"] = [3080, 480]
 nodes[ [n["name"] for n in nodes].index("Files - aggregation") ]["position"] = [2860, 480]
 nodes += [
- sticky("## 1. Input e qualità dati\nLettura CSV, controlli (colonne, duplicati, date, rumore), limitatore `maxRecords` (0 = tutte) e campioni deterministici.", [200, 220+0], 700, 230+0, 4),
+ sticky("## 1. Input e qualità dati\nLettura del CSV pulito dall'EDA, controlli minimi (colonne, review_id, testo), limitatore `maxRecords` (0 = tutte) e campioni deterministici.", [200, 220+0], 700, 230+0, 4),
  sticky("## 2. Discovery e tassonomia\nGli aspetti emergono da un campione (lotti) e vengono consolidati in una tassonomia condivisa. Nessun rating in input.", [860, 200], 960, 280, 5),
  sticky("## 3. Classificazione (una chiamata per recensione)\nSentiment complessivo e per aspetto, lingua, segnalazioni: solo dal testo. Enum degli aspetti = tassonomia.", [1960, 200], 480, 280, 6),
  sticky("## 4. Validazione/normalizzazione e 5. Aggregazione\nControlli di schema, dedup, completezza. Poi metriche per aspetto e per periodo (travelDate).", [2400, 200], 520, 280, 3),

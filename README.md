@@ -16,7 +16,7 @@ Contenuto della cartella
 
 1. Installa Docker Desktop.
 2. In questa cartella: `docker compose up -d`, poi apri http://localhost:5678 e crea l'utente locale.
-3. Copia il dataset in `data/input/ritz_carlton_reviews.csv` (6 colonne: `review_id,title,rating,travelDate,publishedDate,text`; delimitatore `,` `;` o TAB rilevato in automatico).
+3. Copia il dataset grezzo in `data/input/ritz_carlton_reviews.csv` ed esegui l'EDA (vedi `eda/README.md`): produce `data/output/eda/ritz_carlton_reviews_clean.csv` (con `review_id`, date normalizzate `YYYY-MM` / `YYYY-MM-DD`, testi puliti) ed `eda_report.json`. **Il workflow n8n legge il CSV pulito**, non quello grezzo.
 4. In n8n: *Workflows → Import from File* e importa i due JSON.
 5. Crea la credenziale **OpenAI** (*Credentials → New → OpenAI API*, con la tua API key) e selezionala nei 4 nodi HTTP: `OpenAI - Discovery`, `OpenAI - Consolidate taxonomy`, `OpenAI - Classify review`, `OpenAI - Digest`. (La chiave resta nelle credenziali di n8n, non nel workflow.)
 
@@ -24,7 +24,7 @@ Contenuto della cartella
 
 | Parametro | Default | Note |
 |---|---|---|
-| `csvPath` | `/files/input/ritz_carlton_reviews.csv` | percorso **nel container** |
+| `csvPath` | `/files/output/eda/ritz_carlton_reviews_clean.csv` | percorso **nel container** |
 | `outputDir` | `/files/output` | |
 | `maxRecords` | **120** | limitatore: 120 = collaudo; **0 = tutte le recensioni** |
 | `seed` | `review-analytics-v1` | rende riproducibili limitatore e campioni |
