@@ -13,3 +13,4 @@ __pycache__/
 # Segreti
 .env
 *.key
+docs/*
