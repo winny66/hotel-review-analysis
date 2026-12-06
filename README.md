@@ -1,26 +1,27 @@
-# Review Analytics – Ritz-Carlton
+# Review Analytics – Luxury Hotel NY
 
-Workflow **n8n + OpenAI** che trasforma le recensioni pubbliche di un hotel di lusso in informazioni utili alla direzione.
+Workflow **n8n + OpenAI**: trasforma le recensioni pubbliche di un hotel di lusso in informazioni utili alla direzione.
 
 ## Scopo
-Dato un CSV di 1.927 recensioni multilingua, il sistema individua:
+Dato un CSV recensioni multilingua, il sistema individua:
 - cosa gli ospiti **apprezzano** e **criticano**, per aspetto dell'esperienza;
 - l'**evoluzione dei giudizi nel tempo** (per data di soggiorno);
 - le recensioni che richiedono **attenzione** (urgenza, sicurezza, recupero dell'ospite), con motivazione;
 - un **digest in italiano** per un pubblico non tecnico, coerente con i dati aggregati.
 
 ## Come è nato
-Progetto nato da una specifica funzionale: classificare sentiment e aspetti con OpenAI **solo dal testo** (rating escluso), con aspetti **emersi dai dati** e non imposti, tutto in n8n su Docker locale, riproducibile e senza inventare informazioni o citazioni.
+Progetto nato da una specifica funzionale: classificare sentiment e aspetti con OpenAI **solo dal testo** (rating escluso), con aspetti
+**emersi dai dati** e non imposti, tutto in n8n su Docker locale, riproducibile e senza inventare informazioni o citazioni.
 
 ## Come si è sviluppato
-1. **EDA e pulizia** non distruttiva del CSV (qualità, lingue, completezza e distanza tra `travelDate` e `publishedDate`).
+1. **EDA e pulizia** non distruttiva del CSV (qualità, lingue, completezza e distanza tra `travelDate` e `publishedDate`), con Python
 2. **Discovery** degli aspetti su un campione → consolidamento in una **tassonomia condivisa**.
 3. **Classificazione** di ogni recensione con la tassonomia fissata, poi **validazione e normalizzazione** del JSON.
 4. **Aggregazione** deterministica (menzioni vs soddisfazione, intervalli di Wilson, anni accorpati a ≥35 recensioni) e **digest** con controllo di numeri e citazioni.
 5. **Validazione** su un campione indipendente annotato a mano (secondo workflow).
 6. **Dashboard** web statica per esplorare i risultati.
 
-Principio guida: *l'LLM giudica, il codice conta.* Il workflow non è stato eseguito durante lo sviluppo: i risultati si generano al primo run.
+Principio guida: *l'LLM giudica, il codice conta.* I risultati vengono generati al primo run.
 
 ## Struttura
 ```
