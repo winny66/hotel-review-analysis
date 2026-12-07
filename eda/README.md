@@ -7,6 +7,9 @@ Analisi esplorativa e pulizia **non distruttiva** del CSV grezzo (`ritz_carlton_
 cd n8n-review-analytics/eda
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+```
+Poi, dalla cartella `eda` (anche da PowerShell):
+```powershell
 python review_eda.py --input ../data/input/ritz_carlton_reviews.csv --outdir ../data/output/eda
 ```
 
