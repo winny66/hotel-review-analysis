@@ -1,4 +1,5 @@
 # Dati e output generati (rigenerabili col workflow)
+data/output/*
 data/validation/*
 !data/*/.gitkeep
 # Python / OS / editor
@@ -12,4 +13,6 @@ __pycache__/
 .env
 *.key
 docs/*
-build_workflow.py
+
+# Script di build del workflow (resta su disco, non versionato)
+src/build_workflow.py
