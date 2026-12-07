@@ -16,3 +16,6 @@ docs/*
 
 # Script di build del workflow (resta su disco, non versionato)
 src/build_workflow.py
+
+# Guida di lavoro locale (non su GitHub)
+CLAUDE.md
