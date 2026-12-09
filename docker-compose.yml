@@ -1,30 +1,27 @@
 # Avvio:  docker compose up -d   ->  http://localhost:5678
 services:
   n8n:
-      image: docker.n8n.io/n8nio/n8n
-      restart: always
-      container_name: n8n-compose
-      ports:
-        - "5678:5678"
-      environment:
-        - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
-        - N8N_DEFAULT_BINARY_DATA_MODE=filesystem             # evita di tenere i file in memoria 
-        - N8N_RUNNERS_ENABLED=true
-        - GENERIC_TIMEZONE=Europe/Rome
-        - TZ=Europe/Rome
-        - N8N_PROTOCOL=http
-        - N8N_HOST=localhost
-        - N8N_PORT=5678
-        - WEBHOOK_URL=https://${SUBDOMAIN}.${DOMAIN_NAME}/
-        - N8N_RESTRICT_FILE_ACCESS_TO=/files                  # i nodi file leggono/scrivono solo qui
-        - EXECUTIONS_TIMEOUT=-1                               # la classificazione di tutte le recensioni richiede diversi minuti
-        - N8N_RUNNERS_TASK_TIMEOUT=900                        # timeout (s) dei nodi Code sui dataset completi
-        - N8N_PAYLOAD_SIZE_MAX=256
+    image: docker.n8n.io/n8nio/n8n
+    restart: always
+    container_name: n8n-compose
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true
+      - N8N_DEFAULT_BINARY_DATA_MODE=filesystem      # evita di tenere i file in memoria
+      - N8N_RUNNERS_ENABLED=true
+      - GENERIC_TIMEZONE=Europe/Rome
+      - TZ=Europe/Rome
+      - N8N_PROTOCOL=http
+      - N8N_HOST=localhost
+      - N8N_PORT=5678
+      - N8N_RESTRICT_FILE_ACCESS_TO=/files           # i nodi file leggono/scrivono solo qui
+      - EXECUTIONS_TIMEOUT=-1                        # la classificazione di tutte le recensioni richiede diversi minuti
+      - N8N_RUNNERS_TASK_TIMEOUT=900                 # timeout (s) dei nodi Code sui dataset completi
+      - N8N_PAYLOAD_SIZE_MAX=256
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - C:/MEGASync/6.PROJECTS/hotel_analysis_review_v6/data:/files   # (solo per la mia macchina, default: ./data:/files)
 
-      volumes:
-        - n8n_data:/home/node/.n8n
-        - ./local-files:/home/node/.n8n-files
-        - C:/MEGASync/6.PROJECTS/hotel_analysis_review_v6/data:/files  # input/ output/ validation/
-
-  volumes:
-    n8n_data:
+volumes:
+  n8n_data:
